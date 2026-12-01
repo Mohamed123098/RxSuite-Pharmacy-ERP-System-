@@ -37,6 +37,9 @@ public static class Permissions
     public const string TransfersShip = "transfers.ship";        // MBR-03 pick and ship at the source
     public const string TransfersReceive = "transfers.receive";  // MBR-03 receive at the destination
     public const string BranchReports = "reports.branches";      // MBR-05/06/08: cross-branch views
+    public const string InsuranceManage = "insurance.manage";    // INS-01: insurers, plans, formularies
+    public const string InsuranceCards = "insurance.cards";      // INS-02/04: cards and pre-approvals at the counter
+    public const string InsuranceClaims = "insurance.claims";    // INS-07/08/09: claims, payments, reports
 }
 
 #endregion

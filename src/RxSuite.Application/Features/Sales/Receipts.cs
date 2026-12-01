@@ -44,7 +44,7 @@ public sealed record SaleReturnDto(long Id, long SaleId, decimal RefundTotal, Re
 
 internal sealed class ReturnSaleHandler(
     ISaleRepository sales, IShiftRepository shifts, IStockRepository stock, IEtaDocumentRepository etaDocuments,
-    IItemRepository items, IAuditTrail audit, ICurrentUser currentUser, IClock clock, BusinessRules rules)
+    IItemRepository items, IClaimRepository claims, IAuditTrail audit, ICurrentUser currentUser, IClock clock, BusinessRules rules)
     : IRequestHandler<ReturnSaleCommand, SaleReturnDto>
 {
     public async Task<Result<SaleReturnDto>> HandleAsync(ReturnSaleCommand c, CancellationToken ct)
@@ -61,6 +61,9 @@ internal sealed class ReturnSaleHandler(
         // return entry that the BRD does not define. A pharmacist records them with a stock adjustment.
         var returnedItemIds = sale.Lines.Where(l => c.Lines.Any(r => r.LineNumber == l.LineNumber)).Select(l => l.ItemId).Distinct();
         if ((await items.GetByIdsAsync(returnedItemIds, ct)).Any(i => i.IsControlled)) return Errors.ControlledReturn;
+
+        // An insured receipt is part of a claim to the insurer; refunding it at the counter would break the split.
+        if (await claims.GetBySaleIdAsync(sale.Id, ct) is not null) return Errors.InsuredReturn;
 
         // The refund leaves the drawer of the cashier's open shift.
         var shift = await shifts.GetOpenAsync(sale.BranchId, currentUser.UserId, ct);

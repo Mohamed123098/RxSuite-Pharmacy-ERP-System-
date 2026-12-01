@@ -9,7 +9,7 @@ namespace RxSuite.Domain.Sales;
 #region Enums
 
 /// <summary>POS-10 payment methods built so far. Insurance share, credit and loyalty come with their modules.</summary>
-public enum PaymentMethod : byte { Cash = 1, Card = 2, MobileWallet = 3, Fawry = 4, InstaPay = 5 }
+public enum PaymentMethod : byte { Cash = 1, Card = 2, MobileWallet = 3, Fawry = 4, InstaPay = 5, InsuranceCredit = 6 }
 
 #endregion
 

@@ -40,7 +40,7 @@ the front end.
 
 This build is the **core slice** the BRD's delivery plan puts first (months 1-6), plus
 **prescriptions with clinical checks (8.6)**, the **digital controlled-drugs register (8.7)** and
-**multi-branch transfers with HQ views (8.8)**. The section
+**multi-branch transfers with HQ views (8.8)** and **insurance with monthly claims (8.10)**. The section
 [BRD coverage](#-brd-coverage) lists exactly what is built, what is partial and what is not started.
 
 <table>
@@ -274,6 +274,37 @@ stateDiagram-v2
 - Controlled items are shipped and received by a **pharmacist at each end**, with a register entry at
   both branches (BR-MBR-3).
 
+### Insurance at the till and the monthly claim (BRD 8.10)
+
+```mermaid
+flowchart LR
+    A[Card + plan valid today?] -->|no| X1[Refused]
+    A -->|yes| B{Insurer API?}
+    B -->|yes| C[API answer]
+    B -->|no| D[Phone call:<br/>reference number]
+    C --> E[Contract prices<br/>BR-INS-2]
+    D --> E
+    E --> F[Split per line:<br/>coverage, formulary,<br/>pre-approval, limits]
+    F --> G[Insurer share on credit<br/>Patient pays the rest]
+    G --> H[(Insurance sale<br/>Unclaimed)]
+    H --> I[Monthly batch per insurer<br/>no Rx image = excluded]
+    I --> J[Submit + CSV file]
+    J --> K[Insurer payment:<br/>paid / rejected per sale]
+    K -->|rejected| L[Resubmit<br/>next batch]
+```
+
+- **AC-INS-1:** a 200 EGP item on an 80% plan puts 160 EGP on the insurer's credit, and the cashier
+  collects 40 EGP. The cashier never types the insurance amount; the system adds it.
+- Coverage per line follows the item: **prescription, over the counter or controlled**. An item
+  **excluded** from the plan, or missing from a **closed** formulary, is paid in full by the patient
+  (BR-INS-1). An item that **requires approval** is covered only up to the approved quantity.
+- After the coverage come the **per-visit limit**, what is left of the **annual limit** (Cairo calendar
+  year) and the **fixed co-pay**.
+- A pre-approval belongs to one card and is **used once**; the sale that used it is stored on it.
+- A claim batch takes the insurer's unclaimed sales up to the end of the month. Sales without a
+  prescription image are listed as excluded (BR-INS-3). A rejected amount is resubmitted into the next
+  batch, and what was already paid is kept.
+
 ---
 
 ## 🧩 Design patterns
@@ -364,6 +395,9 @@ A use case lives in one file with the regions `Command`/`Query`, `Validator`, `H
 | 📄 Prescriptions | `POST /api/prescriptions`, `GET /api/prescriptions/{id}`, `GET /api/prescriptions/open`, `POST /api/prescriptions/{id}/cancel`, `POST /api/prescriptions/{id}/images`, `GET /api/prescriptions/{id}/images/{imageId}`, `GET /api/sales/{id}/labels` |
 | 🚚 Transfers | `POST /api/transfers/requests`, `POST /api/transfers/direct`, `GET /api/transfers`, `GET /api/transfers/{id}`, `POST /api/transfers/{id}/approve`, `.../reject`, `.../cancel`, `.../ship`, `.../receive` |
 | 🏬 Branches and HQ | `PUT /api/branches/{branchId}/items/{itemId}/settings`, `GET /api/hq/stock-matrix`, `GET /api/hq/rebalancing`, `GET /api/hq/branch-performance` |
+| 🛡️ Insurance | `GET/POST /api/insurance/insurers`, `POST /api/insurance/plans`, `POST /api/insurance/cards`, `GET /api/insurance/patients/{id}/cards`, `POST /api/insurance/cards/{id}/image`, `GET /api/insurance/cards/{id}/eligibility` |
+| ✅ Pre-approvals | `GET/POST /api/insurance/pre-approvals`, `POST /api/insurance/pre-approvals/{id}/decision`, `POST /api/insurance/pre-approvals/{id}/document` |
+| 💰 Claims | `POST /api/insurance/claims/batches`, `GET /api/insurance/claims/batches/{id}`, `.../submit`, `.../export`, `.../payments`, `POST /api/insurance/claims/resubmit`, `GET /api/insurance/claims/report`, `GET /api/insurance/claims/ageing` |
 | 🔐 Controlled register | `GET /api/controlled-register`, `GET /api/controlled-register/export`, `GET /api/controlled-register/monthly-summary`, `GET /api/controlled-register/status`, `POST /api/controlled-register/balance-checks`, `POST /api/controlled-register/{entryId}/corrections` |
 
 ⏱️ **Background jobs** (`Api/BackgroundJobs`): nightly subscription status refresh and quarantine of
@@ -384,7 +418,7 @@ expired batches; ETA queue submission every 30 seconds.
 | 8.6 | Prescriptions | 🟡 Core built |
 | 8.7 | Controlled drugs | 🟡 Core built |
 | 8.8 | Multi-branch and warehouse | 🟡 Core built |
-| 8.10 | Insurance | ⚪ Not started |
+| 8.10 | Insurance | 🟡 Core built |
 | 8.11 | Customers & loyalty | ⚪ Not started |
 | 8.12 | Online orders | ⚪ Not started |
 | 8.13 | Hospital | ⚪ Not started |
@@ -408,6 +442,7 @@ expired batches; ETA queue submission every 30 seconds.
 | 8.6 Prescriptions | RX-02, RX-03, RX-04, RX-05, RX-06, RX-07, RX-08, RX-10; BR-RX-1, 2, 3; AC-RX-1, 2 |
 | 8.7 Controlled drugs | CTL-01, CTL-02, CTL-03, CTL-04, CTL-05, CTL-08; BR-CTL-2; AC-CTL-1 |
 | 8.8 Multi-branch | MBR-02, MBR-03, MBR-04, MBR-05; BR-MBR-1, 2, 3; AC-MBR-1 |
+| 8.10 Insurance | INS-01, INS-02, INS-03, INS-04, INS-05, INS-08, INS-09; BR-INS-1, 2, 3; AC-INS-1 |
 
 </details>
 
@@ -422,8 +457,8 @@ expired batches; ETA queue submission every 30 seconds.
   PIN covers discount, shift variance and stock adjustment; USR-10 licence stored and enforced, no
   30-day warning; USR-11 covers logins, price changes, discount overrides, returns, adjustments,
   recalls, user changes.
-- POS-01 search without typo tolerance; POS-10 cash, card, wallet, Fawry, InstaPay and split, without
-  insurance, credit, loyalty or store credit; POS-13 the tax document is created and queued;
+- POS-01 search without typo tolerance; POS-10 cash, card, wallet, Fawry, InstaPay, split and the
+  insurer's share (8.10), without customer credit, loyalty or store credit; POS-13 the tax document is created and queued;
   POS-14 returns need the original receipt, non-resaleable items are refunded but not moved to a
   quarantine stock record; POS-15 server side only (idempotent offline ID).
 - INV-01/02 local items with barcodes and box/strip/unit; INV-04 no storage location; INV-05 cost is
@@ -450,6 +485,16 @@ expired batches; ETA queue submission every 30 seconds.
   built: transfers move stock at cost.
 - AC-MBR-1 "notified" means the audit trail and the shortages list; there are no push or e-mail
   notifications yet.
+- INS-03 the eligibility port is there, but no insurer's API adapter is written:
+  `UnconfiguredInsuranceEligibilityGateway` answers "not checked", so the counter enters the reference
+  given on the phone.
+- INS-05 the insurer's share is stored as an "insurance credit" payment and as an insured sale with
+  its status; there is no general ledger yet, so the "insurer account" is the claims report.
+- INS-06 the prescription (with its images), the pre-approval document and the card image are linked
+  to the insured sale; INS-07 the claim file is **one generic CSV layout** carrying every field.
+  Each insurer's Excel template, an insurer API and a zip of the supporting documents are not built.
+- INS-08 the accountant enters the paid and rejected amount of each sale; reading a remittance file
+  to match payments automatically is not built.
 - BR-CTL-1 controlled sales need the logged-in pharmacist and the patient's national ID on the server;
   the offline terminal itself is not built.
 
@@ -462,7 +507,6 @@ expired batches; ETA queue submission every 30 seconds.
 
 SUB-02, 05, 07-10, 13-18 · USR-05, 06, 08, 09, 13, 14 · POS-06 (always blocks), 08, 09, 11, 12,
 17-21 · INV-03, 10, 11, 13-16 · PUR-02, 05, 08, 09, 11-13 · ACC-01, 02, 08-13 · and the whole of
-8.10 Insurance,
 8.11 Customers & loyalty, 8.12 Online orders, 8.13 Hospital, 8.14 Reports, 8.15 AI,
 8.16 Integrations.
 
@@ -495,6 +539,17 @@ SUB-02, 05, 07-10, 13-18 · USR-05, 06, 08, 09, 13, 14 · POS-06 (always blocks)
     a line with less stock ships less, and the receiver counts every shipped batch, even when 0 arrived.
 11. **Rebalancing and branch comparison need `reports.branches`** (Owner, branch manager,
     accountant); everyone sees only the branches they are assigned to.
+12. **Insured receipts get no counter discount** (the contract price is the agreed price), and they are
+    **not returned at the counter**: the claim would no longer match. Corrections go through the
+    insurer and a stock adjustment.
+13. **Coverage category comes from the item**: controlled if it has a control table, otherwise
+    prescription if it is Rx-only, otherwise over the counter. A "%" co-pay is the uncovered part of
+    the coverage percentage; the "fixed" co-pay is per visit.
+14. **Insurance roles** (seed): Owner and accountant set up insurers and plans (`insurance.manage`) and
+    run claims (`insurance.claims`); branch managers, pharmacists and accountants register cards and
+    pre-approvals (`insurance.cards`). Any cashier can sell to an insured patient.
+15. **Pre-approval quantities are in the smallest unit** (tablets, capsules), the same unit the
+    register and the stock use.
 
 ---
 
@@ -507,7 +562,7 @@ SUB-02, 05, 07-10, 13-18 · USR-05, 06, 08, 09, 13, 14 · POS-06 (always blocks)
 | Check | Result |
 |---|---|
 | Compile | ✅ Warning-free on the .NET 10 SDK with stand-ins for Dapper and Microsoft.Data.SqlClient (the .NET 11 SDK and NuGet were not reachable where this was built) |
-| Behaviour | ✅ 185 checks of the use cases and domain rules pass against in-memory repositories |
+| Behaviour | ✅ 225 checks of the use cases and domain rules pass against in-memory repositories |
 | HTTP | ✅ Run end to end with in-memory repositories: sign-up, login, token, permissions, sale, return, shift report, webhook, background jobs |
 | SQL syntax | ✅ Scripts pass a T-SQL syntax parser; every procedure name and parameter matches its C# call |
 | Build on .NET 11 | ❌ Not done |

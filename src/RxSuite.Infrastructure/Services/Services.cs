@@ -48,4 +48,15 @@ internal sealed class UnconfiguredEtaGateway : IEtaGateway
         Task.FromResult(new EtaSubmissionResult(EtaOutcome.Unavailable));
 }
 
+/// <summary>
+/// ADAPTER used until an insurer's eligibility API is connected (INS-03). It answers "not checked",
+/// so the counter calls the insurer and types the reference number they give on the phone.
+/// Each insurer with an API gets its own adapter behind the same port.
+/// </summary>
+internal sealed class UnconfiguredInsuranceEligibilityGateway : IInsuranceEligibilityGateway
+{
+    public Task<EligibilityResult> CheckAsync(string insurerCode, string memberId, CancellationToken ct) =>
+        Task.FromResult(new EligibilityResult(Checked: false, Eligible: false, Reference: null, Message: null));
+}
+
 #endregion

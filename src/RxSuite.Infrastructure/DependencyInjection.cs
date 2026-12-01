@@ -56,6 +56,8 @@ public static class DependencyInjection
         services.AddScoped<ITransferRepository, TransferRepository>();
         services.AddScoped<IBranchItemSettingRepository, BranchItemSettingRepository>();
         services.AddScoped<IBranchReportRepository, BranchReportRepository>();
+        services.AddScoped<IInsuranceRepository, InsuranceRepository>();
+        services.AddScoped<IClaimRepository, ClaimRepository>();
     }
 
     #endregion
@@ -67,6 +69,7 @@ public static class DependencyInjection
         services.AddSingleton<IClock, SystemClock>();
         services.AddSingleton<ISecretHasher, SecretHasher>();
         services.AddSingleton<IEtaGateway, UnconfiguredEtaGateway>();
+        services.AddSingleton<IInsuranceEligibilityGateway, UnconfiguredInsuranceEligibilityGateway>();
         services.AddSingleton<IPrescriptionImageStore>(new EncryptedFilePrescriptionImageStore(prescriptionImages));
     }
 

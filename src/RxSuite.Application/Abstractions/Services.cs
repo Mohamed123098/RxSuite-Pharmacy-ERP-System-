@@ -84,3 +84,16 @@ public interface IPrescriptionImageStore
 }
 
 #endregion
+
+#region Insurer eligibility (INS-03)
+
+/// <summary>What an insurer's eligibility API answered. Checked is false when there is no API for it.</summary>
+public sealed record EligibilityResult(bool Checked, bool Eligible, string? Reference, string? Message);
+
+/// <summary>ADAPTER port for insurers' eligibility APIs. Without one, the cashier confirms by phone (INS-03).</summary>
+public interface IInsuranceEligibilityGateway
+{
+    Task<EligibilityResult> CheckAsync(string insurerCode, string memberId, CancellationToken cancellationToken);
+}
+
+#endregion

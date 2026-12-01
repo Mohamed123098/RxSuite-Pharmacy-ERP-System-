@@ -443,7 +443,7 @@ CREATE TABLE dbo.SalePayments
     Id        BIGINT IDENTITY(1,1) NOT NULL CONSTRAINT PK_SalePayments PRIMARY KEY,
     SaleId    BIGINT        NOT NULL CONSTRAINT FK_SalePayments_Sales REFERENCES dbo.Sales (Id),
     TenantId  INT           NOT NULL,
-    Method    TINYINT       NOT NULL,  -- 1 Cash, 2 Card, 3 MobileWallet, 4 Fawry, 5 InstaPay
+    Method    TINYINT       NOT NULL,  -- 1 Cash, 2 Card, 3 MobileWallet, 4 Fawry, 5 InstaPay, 6 InsuranceCredit (INS-05)
     Amount    DECIMAL(18,2) NOT NULL,
     Reference NVARCHAR(100) NULL
 );
@@ -761,5 +761,166 @@ CREATE TABLE dbo.TransferBatches
     DestinationBatchId INT           NULL CONSTRAINT FK_TransferBatches_Destination REFERENCES dbo.Batches (Id),
     CONSTRAINT PK_TransferBatches PRIMARY KEY (TransferId, SourceBatchId),
     CONSTRAINT CK_TransferBatches_Received CHECK (QuantityReceived IS NULL OR QuantityReceived BETWEEN 0 AND QuantitySent)
+);
+-- #endregion
+
+-- #region Insurance (BRD 8.10)
+CREATE TABLE dbo.Insurers
+(
+    Id       INT IDENTITY(1,1) NOT NULL CONSTRAINT PK_Insurers PRIMARY KEY,
+    TenantId INT           NOT NULL CONSTRAINT FK_Insurers_Tenants REFERENCES dbo.Tenants (Id),
+    Name     NVARCHAR(150) NOT NULL,
+    Code     NVARCHAR(30)  NOT NULL,
+    IsActive BIT           NOT NULL CONSTRAINT DF_Insurers_IsActive DEFAULT (1),
+    CONSTRAINT UQ_Insurers_Code UNIQUE (TenantId, Code)
+);
+
+-- INS-01: coverage per category, co-pay, limits and the formulary of one contract plan.
+CREATE TABLE dbo.InsurancePlans
+(
+    Id                      INT IDENTITY(1,1) NOT NULL CONSTRAINT PK_InsurancePlans PRIMARY KEY,
+    TenantId                INT           NOT NULL,
+    InsurerId               INT           NOT NULL CONSTRAINT FK_InsurancePlans_Insurers REFERENCES dbo.Insurers (Id),
+    Name                    NVARCHAR(150) NOT NULL,
+    ValidFrom               DATE          NOT NULL,
+    ValidTo                 DATE          NOT NULL,
+    PrescriptionCoverage    DECIMAL(5,2)  NOT NULL,
+    OverTheCounterCoverage  DECIMAL(5,2)  NOT NULL,
+    ControlledCoverage      DECIMAL(5,2)  NOT NULL,
+    FixedCoPayPerVisit      DECIMAL(18,2) NOT NULL,
+    PerVisitLimit           DECIMAL(18,2) NULL,
+    AnnualLimit             DECIMAL(18,2) NULL,
+    FormularyMode           TINYINT       NOT NULL,  -- 1 Open, 2 Closed
+    ContractDiscountPercent DECIMAL(5,2)  NOT NULL,
+    CONSTRAINT CK_InsurancePlans_Dates CHECK (ValidTo >= ValidFrom),
+    CONSTRAINT CK_InsurancePlans_Coverage CHECK (PrescriptionCoverage BETWEEN 0 AND 100 AND OverTheCounterCoverage BETWEEN 0 AND 100
+                                                 AND ControlledCoverage BETWEEN 0 AND 100)
+);
+
+-- INS-01 formulary and BR-INS-2 contract prices (box price, VAT included).
+CREATE TABLE dbo.InsurancePlanItems
+(
+    PlanId        INT           NOT NULL CONSTRAINT FK_InsurancePlanItems_Plans REFERENCES dbo.InsurancePlans (Id),
+    ItemId        INT           NOT NULL CONSTRAINT FK_InsurancePlanItems_Items REFERENCES dbo.Items (Id),
+    TenantId      INT           NOT NULL,
+    [Rule]        TINYINT       NOT NULL,  -- 1 Covered, 2 Excluded, 3 RequiresApproval
+    ContractPrice DECIMAL(18,2) NULL,
+    CONSTRAINT PK_InsurancePlanItems PRIMARY KEY (PlanId, ItemId)
+);
+
+CREATE TABLE dbo.InsuranceCards
+(
+    Id                INT IDENTITY(1,1) NOT NULL CONSTRAINT PK_InsuranceCards PRIMARY KEY,
+    TenantId          INT           NOT NULL,
+    PatientId         INT           NOT NULL CONSTRAINT FK_InsuranceCards_Patients REFERENCES dbo.Patients (Id),
+    PlanId            INT           NOT NULL CONSTRAINT FK_InsuranceCards_Plans REFERENCES dbo.InsurancePlans (Id),
+    MemberId          NVARCHAR(50)  NOT NULL,
+    ValidFrom         DATE          NOT NULL,
+    ValidTo           DATE          NOT NULL,
+    PrincipalMemberId NVARCHAR(50)  NULL,  -- INS-02 dependants
+    Relationship      NVARCHAR(50)  NULL,
+    ImageKey          NVARCHAR(200) NULL,  -- encrypted in the document store
+    IsActive          BIT           NOT NULL CONSTRAINT DF_InsuranceCards_IsActive DEFAULT (1),
+    CONSTRAINT UQ_InsuranceCards_Member UNIQUE (TenantId, PlanId, MemberId)
+);
+CREATE INDEX IX_InsuranceCards_Patient ON dbo.InsuranceCards (TenantId, PatientId);
+
+CREATE TABLE dbo.PreApprovals
+(
+    Id             INT IDENTITY(1,1) NOT NULL CONSTRAINT PK_PreApprovals PRIMARY KEY,
+    TenantId       INT           NOT NULL,
+    CardId         INT           NOT NULL CONSTRAINT FK_PreApprovals_Cards REFERENCES dbo.InsuranceCards (Id),
+    PrescriptionId INT           NULL CONSTRAINT FK_PreApprovals_Prescriptions REFERENCES dbo.Prescriptions (Id),
+    Status         TINYINT       NOT NULL,  -- 1 Pending, 2 Approved, 3 Partial, 4 Rejected
+    ApprovalNumber NVARCHAR(50)  NULL,
+    Note           NVARCHAR(300) NULL,
+    DocumentKey    NVARCHAR(200) NULL,  -- INS-06
+    RequestedAtUtc DATETIME2(0)  NOT NULL,
+    DecidedAtUtc   DATETIME2(0)  NULL,
+    UsedBySaleId   BIGINT        NULL CONSTRAINT FK_PreApprovals_Sales REFERENCES dbo.Sales (Id)
+);
+CREATE INDEX IX_PreApprovals_Status ON dbo.PreApprovals (TenantId, Status);
+
+CREATE TABLE dbo.PreApprovalLines
+(
+    PreApprovalId     INT NOT NULL CONSTRAINT FK_PreApprovalLines_PreApprovals REFERENCES dbo.PreApprovals (Id),
+    ItemId            INT NOT NULL CONSTRAINT FK_PreApprovalLines_Items REFERENCES dbo.Items (Id),
+    TenantId          INT NOT NULL,
+    RequestedQuantity INT NOT NULL,
+    ApprovedQuantity  INT NULL,
+    CONSTRAINT PK_PreApprovalLines PRIMARY KEY (PreApprovalId, ItemId),
+    CONSTRAINT CK_PreApprovalLines_Approved CHECK (ApprovedQuantity IS NULL OR ApprovedQuantity BETWEEN 0 AND RequestedQuantity)
+);
+
+CREATE TABLE dbo.ClaimBatches
+(
+    Id             INT IDENTITY(1,1) NOT NULL CONSTRAINT PK_ClaimBatches PRIMARY KEY,
+    TenantId       INT           NOT NULL,
+    InsurerId      INT           NOT NULL CONSTRAINT FK_ClaimBatches_Insurers REFERENCES dbo.Insurers (Id),
+    [Year]         INT           NOT NULL,
+    [Month]        INT           NOT NULL,
+    Status         TINYINT       NOT NULL,  -- 1 Draft, 2 Submitted, 3 Settled
+    SaleCount      INT           NOT NULL,
+    ClaimedTotal   DECIMAL(18,2) NOT NULL,
+    PaidTotal      DECIMAL(18,2) NOT NULL CONSTRAINT DF_ClaimBatches_Paid DEFAULT (0),
+    RejectedTotal  DECIMAL(18,2) NOT NULL CONSTRAINT DF_ClaimBatches_Rejected DEFAULT (0),
+    CreatedAtUtc   DATETIME2(0)  NOT NULL,
+    SubmittedAtUtc DATETIME2(0)  NULL
+);
+CREATE INDEX IX_ClaimBatches_Insurer ON dbo.ClaimBatches (TenantId, InsurerId, [Year], [Month]);
+
+-- Key data "Insurance sale": the insurer's side of one receipt (INS-05).
+CREATE TABLE dbo.InsuranceSales
+(
+    Id                   BIGINT IDENTITY(1,1) NOT NULL CONSTRAINT PK_InsuranceSales PRIMARY KEY,
+    TenantId             INT           NOT NULL,
+    SaleId               BIGINT        NOT NULL CONSTRAINT FK_InsuranceSales_Sales REFERENCES dbo.Sales (Id),
+    BranchId             INT           NOT NULL,
+    CardId               INT           NOT NULL CONSTRAINT FK_InsuranceSales_Cards REFERENCES dbo.InsuranceCards (Id),
+    PlanId               INT           NOT NULL,
+    InsurerId            INT           NOT NULL CONSTRAINT FK_InsuranceSales_Insurers REFERENCES dbo.Insurers (Id),
+    PrescriptionId       INT           NULL CONSTRAINT FK_InsuranceSales_Prescriptions REFERENCES dbo.Prescriptions (Id),
+    PreApprovalId        INT           NULL CONSTRAINT FK_InsuranceSales_PreApprovals REFERENCES dbo.PreApprovals (Id),
+    EligibilityReference NVARCHAR(100) NOT NULL,
+    InsurerShare         DECIMAL(18,2) NOT NULL,
+    PatientShare         DECIMAL(18,2) NOT NULL,
+    ClaimAmount          DECIMAL(18,2) NOT NULL,  -- the current claim: the share, or the rejected part when resubmitted
+    Status               TINYINT       NOT NULL,  -- 1 Unclaimed, 2 Claimed, 3 Paid, 4 PartiallyPaid, 5 Rejected
+    ClaimBatchId         INT           NULL CONSTRAINT FK_InsuranceSales_Batches REFERENCES dbo.ClaimBatches (Id),
+    PaidAmount           DECIMAL(18,2) NOT NULL CONSTRAINT DF_InsuranceSales_Paid DEFAULT (0),  -- all claims together
+    RejectedAmount       DECIMAL(18,2) NOT NULL CONSTRAINT DF_InsuranceSales_Rejected DEFAULT (0),
+    RejectionReason      NVARCHAR(300) NULL,
+    ResubmissionCount    INT           NOT NULL CONSTRAINT DF_InsuranceSales_Resubmissions DEFAULT (0),
+    SoldAtUtc            DATETIME2(0)  NOT NULL,
+    CONSTRAINT UQ_InsuranceSales_Sale UNIQUE (SaleId)
+);
+CREATE INDEX IX_InsuranceSales_Claim ON dbo.InsuranceSales (TenantId, InsurerId, Status, SoldAtUtc);
+CREATE INDEX IX_InsuranceSales_Card ON dbo.InsuranceSales (TenantId, CardId, SoldAtUtc);
+
+CREATE TABLE dbo.InsuranceSaleLines
+(
+    InsuranceSaleId BIGINT        NOT NULL CONSTRAINT FK_InsuranceSaleLines_Sales REFERENCES dbo.InsuranceSales (Id),
+    SaleLineNumber  INT           NOT NULL,
+    TenantId        INT           NOT NULL,
+    ItemId          INT           NOT NULL,
+    LineTotal       DECIMAL(18,2) NOT NULL,
+    CoveragePercent DECIMAL(5,2)  NOT NULL,
+    InsurerShare    DECIMAL(18,2) NOT NULL,
+    PatientShare    DECIMAL(18,2) NOT NULL,
+    Note            NVARCHAR(200) NULL,
+    CONSTRAINT PK_InsuranceSaleLines PRIMARY KEY (InsuranceSaleId, SaleLineNumber)
+);
+
+-- INS-08: money received from an insurer against a batch.
+CREATE TABLE dbo.InsurerPayments
+(
+    Id            BIGINT IDENTITY(1,1) NOT NULL CONSTRAINT PK_InsurerPayments PRIMARY KEY,
+    TenantId      INT           NOT NULL,
+    ClaimBatchId  INT           NOT NULL CONSTRAINT FK_InsurerPayments_Batches REFERENCES dbo.ClaimBatches (Id),
+    Amount        DECIMAL(18,2) NOT NULL,
+    Reference     NVARCHAR(100) NOT NULL,
+    ReceivedOn    DATE          NOT NULL,
+    RecordedBy    INT           NOT NULL CONSTRAINT FK_InsurerPayments_Users REFERENCES dbo.Users (Id),
+    RecordedAtUtc DATETIME2(0)  NOT NULL
 );
 -- #endregion

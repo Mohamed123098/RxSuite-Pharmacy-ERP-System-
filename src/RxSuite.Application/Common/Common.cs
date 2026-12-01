@@ -72,6 +72,8 @@ public static class Errors
         $"These alerts need a pharmacist override with a reason: {string.Join(", ", alertCodes)}.");
     public static readonly Error RegisterNegative = Error.Conflict("Controlled.RegisterNegative",
         "The controlled register balance would go below zero. Record the opening balance with a stock adjustment first.");
+    public static readonly Error InsuredReturn = Error.Conflict("Insurance.NoCounterReturn",
+        "Insured sales cannot be returned at the counter. Correct them with the insurer and record a stock adjustment.");
     public static readonly Error ControlledReturn = Error.Conflict("Controlled.NoCounterReturn",
         "Controlled medicines cannot be returned at the counter. Record them with a stock adjustment by a pharmacist.");
 

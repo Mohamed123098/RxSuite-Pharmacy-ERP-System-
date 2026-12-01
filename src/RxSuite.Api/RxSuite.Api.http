@@ -263,3 +263,102 @@ Authorization: Bearer {{token}}
 ###
 GET {{host}}/api/hq/branch-performance?from=2026-11-01&to=2026-11-30
 Authorization: Bearer {{token}}
+
+### 34. BRD 8.10: an insurer, then its plan (80% OTC, 90% Rx, 3,000 EGP a year, one excluded item, one needing approval)
+POST {{host}}/api/insurance/insurers
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "name": "Misr Insurance", "code": "MISR" }
+
+###
+POST {{host}}/api/insurance/plans
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "insurerId": 1, "name": "Gold", "validFrom": "2026-01-01", "validTo": "2026-12-31",
+  "prescriptionCoverage": 90, "overTheCounterCoverage": 80, "controlledCoverage": 0,
+  "fixedCoPayPerVisit": 0, "perVisitLimit": null, "annualLimit": 3000,
+  "formularyMode": "Open", "contractDiscountPercent": 0,
+  "items": [ { "itemId": 2, "rule": "Excluded", "contractPrice": null },
+             { "itemId": 3, "rule": "RequiresApproval", "contractPrice": 90 } ]
+}
+
+### 35. The patient's card, then the counter's eligibility check (INS-02, INS-03)
+POST {{host}}/api/insurance/cards
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "patientId": 1, "planId": 1, "memberId": "M-555", "validFrom": "2026-01-01", "validTo": "2026-12-31",
+  "principalMemberId": null, "relationship": null }
+
+###
+GET {{host}}/api/insurance/cards/1/eligibility
+Authorization: Bearer {{token}}
+
+### 36. AC-INS-1: a 200 EGP item at 80%. The cashier tenders only the patient's 40 EGP;
+###     the 160 EGP insurance credit is added by the system. "TEL-1" is the reference from the phone call.
+POST {{host}}/api/sales
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "branchId": 1,
+  "lines": [ { "itemId": 4, "unit": "Box", "quantity": 1 } ],
+  "payments": [ { "method": "Cash", "amount": 40 } ],
+  "prescriptionId": 1,
+  "insurance": { "cardId": 1, "eligibilityReference": "TEL-1" }
+}
+
+### 37. Pre-approval for an item that needs one (quantities in the smallest unit), then the insurer's answer
+POST {{host}}/api/insurance/pre-approvals
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "cardId": 1, "prescriptionId": null, "items": [ { "itemId": 3, "quantity": 10 } ] }
+
+###
+POST {{host}}/api/insurance/pre-approvals/1/decision
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "approved": [ { "itemId": 3, "quantity": 10 } ], "approvalNumber": "PA-77", "note": null }
+
+### 38. The month's claim for the insurer; sales without a prescription image come back as "excluded"
+POST {{host}}/api/insurance/claims/batches
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "insurerId": 1, "year": 2026, "month": 11 }
+
+###
+POST {{host}}/api/insurance/claims/batches/1/submit
+Authorization: Bearer {{token}}
+
+###
+GET {{host}}/api/insurance/claims/batches/1/export
+Authorization: Bearer {{token}}
+
+### 39. The insurer pays 100 of 160 and rejects 60 (INS-08); the 60 is then resubmitted
+POST {{host}}/api/insurance/claims/batches/1/payments
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "amount": 100, "reference": "TRF-9", "receivedOn": "2026-12-15",
+  "lines": [ { "saleId": 1, "paidAmount": 100, "rejectedAmount": 60, "rejectionReason": "Above contract price" } ] }
+
+###
+POST {{host}}/api/insurance/claims/resubmit
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "saleIds": [ 1 ], "note": "Contract price corrected" }
+
+### 40. Reports: rejection rate and reasons, then ageing (INS-09)
+GET {{host}}/api/insurance/claims/report?from=2026-11-01&to=2026-11-30
+Authorization: Bearer {{token}}
+
+###
+GET {{host}}/api/insurance/claims/ageing
+Authorization: Bearer {{token}}

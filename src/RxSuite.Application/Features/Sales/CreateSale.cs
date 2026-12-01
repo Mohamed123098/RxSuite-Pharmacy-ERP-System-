@@ -3,6 +3,7 @@ using RxSuite.Application.Common;
 using RxSuite.Domain.Catalog;
 using RxSuite.Domain.Clinical;
 using RxSuite.Domain.Controlled;
+using RxSuite.Domain.Insurance;
 using RxSuite.Domain.Common;
 using RxSuite.Domain.Identity;
 using RxSuite.Domain.Inventory;
@@ -62,11 +63,13 @@ public sealed record BuyerRequest(string? Name, string? NationalId, string? TaxN
 /// <param name="PrescriptionId">The recorded prescription being dispensed (BR-RX-1, RX-06).</param>
 /// <param name="AlertOverrides">BR-RX-2: the pharmacist's reason for each major or contraindicated alert.</param>
 /// <param name="CounsellingNote">RX-10: optional counselling notes for this dispense.</param>
+/// <param name="Insurance">BRD 8.10: the patient's card; the insurer's share is put on credit (INS-05).</param>
 [RequiresPermission(Permissions.PosSell)]
 public sealed record CreateSaleCommand(int BranchId, IReadOnlyList<SaleLineRequest> Lines,
     IReadOnlyList<PaymentRequest> Payments, decimal InvoiceDiscountPercent = 0, BuyerRequest? Buyer = null,
     Guid? OfflineId = null, ManagerOverride? DiscountApproval = null, ManagerOverride? PharmacistApproval = null,
-    int? PrescriptionId = null, IReadOnlyList<AlertOverride>? AlertOverrides = null, string? CounsellingNote = null)
+    int? PrescriptionId = null, IReadOnlyList<AlertOverride>? AlertOverrides = null, string? CounsellingNote = null,
+    InsuranceRequest? Insurance = null)
     : ICommand<SaleReceiptDto>;
 
 internal sealed class CreateSaleValidator : IValidator<CreateSaleCommand>
@@ -93,7 +96,8 @@ internal sealed class CreateSaleHandler(
     ISaleRepository sales, IShiftRepository shifts, IItemRepository items, IStockRepository stock,
     IEtaDocumentRepository etaDocuments, IUserRepository users, IOverrideAuthorizer overrides,
     IDispensingPlanner dispensing, IPrescriptionRepository prescriptions, IDispenseRepository dispenses,
-    IControlledRegisterRepository register, IBranchItemSettingRepository branchSettings, IAuditTrail audit,
+    IControlledRegisterRepository register, IBranchItemSettingRepository branchSettings, IInsuranceAtTill insuranceAtTill,
+    IInsuranceRepository insurance, IClaimRepository claims, IAuditTrail audit,
     ICurrentUser currentUser, IClock clock, BusinessRules rules)
     : IRequestHandler<CreateSaleCommand, SaleReceiptDto>
 {
@@ -127,6 +131,15 @@ internal sealed class CreateSaleHandler(
         if (c.Lines.FirstOrDefault(l => branchSetting.GetValueOrDefault(l.ItemId)?.IsHidden == true) is { } hidden)
             return Error.Conflict("Item.NotSoldHere", $"{itemsById[hidden.ItemId].DisplayName} is not sold in this branch.");
 
+        // BRD 8.10: card, plan, eligibility and pre-approval before anything is priced.
+        InsuranceContext? insured = null;
+        if (c.Insurance is not null)
+        {
+            var prepared = await insuranceAtTill.PrepareAsync(c, ct);
+            if (prepared.IsFailure) return prepared.Error;
+            insured = prepared.Value;
+        }
+
         var batches = await stock.GetBatchesAsync(c.BranchId, itemIds, ct);
         var lines = new List<SaleLine>();
 
@@ -141,8 +154,13 @@ internal sealed class CreateSaleHandler(
             // Two lines of the same item must not use the same units twice.
             foreach (var part in allocation.Value) batches.First(b => b.Id == part.BatchId).Take(part.Quantity);
 
-            lines.Add(SaleLine.Create(index + 1, item, request.Unit, request.Quantity,
-                item.PriceFor(request.Unit, rules.Pos.UnitPriceRounding, branchSetting.GetValueOrDefault(item.Id)?.SellingPrice),
+            // BR-INS-2: an insured line is sold at the contract price.
+            var branchPrice = branchSetting.GetValueOrDefault(item.Id)?.SellingPrice;
+            var unitPrice = insured is not null
+                ? insured.Plan.UnitPriceFor(item, request.Unit, rules.Pos.UnitPriceRounding, branchPrice)
+                : item.PriceFor(request.Unit, rules.Pos.UnitPriceRounding, branchPrice);
+
+            lines.Add(SaleLine.Create(index + 1, item, request.Unit, request.Quantity, unitPrice,
                 request.DiscountPercent,
                 c.InvoiceDiscountPercent, allocation.Value));
         }
@@ -192,10 +210,23 @@ internal sealed class CreateSaleHandler(
         #region 5. Build the receipt (totals, VAT, payments, change, buyer rule)
 
         var buyer = c.Buyer is null ? null : new Buyer(c.Buyer.Name, c.Buyer.NationalId, c.Buyer.TaxNumber);
+        var tendered = c.Payments.Select(p => new TenderedPayment(p.Method, p.Amount, p.Reference)).ToList();
+
+        // INS-05 / AC-INS-1: the insurer's share goes on credit; the cashier collects only the patient's share.
+        if (tendered.Any(p => p.Method == PaymentMethod.InsuranceCredit))
+            return Error.Validation("Insurance.CreditTendered", "The insurance credit is worked out by the system; tender only what the patient pays.");
+
+        InsuranceSplit? split = null;
+        if (insured is not null)
+        {
+            split = InsuranceSplitter.Split(insured.Plan,
+                lines.Select(l => new InsuredLine(l.LineNumber, itemsById[l.ItemId], l.Quantity * l.BaseUnitsPerUnit, l.LineTotal)).ToList(),
+                insured.PreApproval, insured.InsurerShareThisYear);
+            if (split.InsurerTotal > 0) tendered.Add(InsuranceSaleMath.InsurerPayment(split, insured));
+        }
 
         var sale = Sale.Create(currentUser.TenantId, c.BranchId, shift.Id, currentUser.UserId, pharmacistId,
-            c.OfflineId, buyer, c.InvoiceDiscountPercent, lines,
-            c.Payments.Select(p => new TenderedPayment(p.Method, p.Amount, p.Reference)),
+            c.OfflineId, buyer, c.InvoiceDiscountPercent, lines, tendered,
             clock.UtcNow, rules.Pos.BuyerIdentificationThreshold);
 
         #endregion
@@ -221,6 +252,22 @@ internal sealed class CreateSaleHandler(
 
         var result = await SaveDispensingAsync(plan.Value, sale, itemsById, pharmacistId, ct);
         if (result.IsFailure) return result.Error;
+
+        #endregion
+
+        #region 8. Save the insurer's side (INS-05, INS-06)
+
+        if (insured is not null)
+        {
+            await claims.AddInsuranceSaleAsync(InsuranceSale.Create(sale.TenantId, sale.Id, sale.BranchId, insured.Card, insured.Plan,
+                c.PrescriptionId, insured.PreApproval?.Id, insured.EligibilityReference, split!, sale.SoldAtUtc), ct);
+
+            if (insured.PreApproval is { } approval)
+            {
+                approval.MarkUsed(sale.Id);
+                await insurance.UpdatePreApprovalAsync(approval, ct);
+            }
+        }
 
         #endregion
 

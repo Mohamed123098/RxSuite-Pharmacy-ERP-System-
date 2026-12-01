@@ -8,6 +8,7 @@ using RxSuite.Application.Features.Platform;
 using RxSuite.Application.Features.Purchasing;
 using RxSuite.Application.Features.Tax;
 using RxSuite.Application.Features.Transfers;
+using RxSuite.Application.Features.Insurance;
 using RxSuite.Domain.Catalog;
 using RxSuite.Domain.Clinical;
 using RxSuite.Domain.Controlled;
@@ -18,6 +19,7 @@ using RxSuite.Domain.Purchasing;
 using RxSuite.Domain.Sales;
 using RxSuite.Domain.Tax;
 using RxSuite.Domain.Transfers;
+using RxSuite.Domain.Insurance;
 
 namespace RxSuite.Application.Abstractions;
 
@@ -319,6 +321,72 @@ public interface IBranchReportRepository
         int salesWindowDays, CancellationToken ct);
 
     Task<IReadOnlyList<BranchPerformanceDto>> GetBranchPerformanceAsync(DateOnly from, DateOnly to, CancellationToken ct);
+}
+
+#endregion
+
+#region Insurance (BRD 8.10)
+
+/// <summary>Insurers, plans, cards and pre-approvals (INS-01 to INS-04).</summary>
+public interface IInsuranceRepository
+{
+    Task<int> AddInsurerAsync(Insurer insurer, CancellationToken ct);
+    Task<Insurer?> GetInsurerAsync(int insurerId, CancellationToken ct);
+    Task<IReadOnlyList<InsurerDto>> GetInsurersAsync(CancellationToken ct);
+
+    /// <summary>Saves the plan with its formulary and contract prices.</summary>
+    Task<int> AddPlanAsync(InsurancePlan plan, CancellationToken ct);
+    Task<InsurancePlan?> GetPlanAsync(int planId, CancellationToken ct);
+
+    Task<int> AddCardAsync(InsuranceCard card, CancellationToken ct);
+    Task<InsuranceCard?> GetCardAsync(int cardId, CancellationToken ct);
+    Task SetCardImageAsync(int cardId, string imageKey, CancellationToken ct);
+    Task<IReadOnlyList<InsuranceCardDto>> GetCardsByPatientAsync(int patientId, CancellationToken ct);
+
+    Task<int> AddPreApprovalAsync(PreApproval approval, CancellationToken ct);
+    Task<PreApproval?> GetPreApprovalAsync(int preApprovalId, CancellationToken ct);
+
+    /// <summary>Saves the decision, the granted quantities, the document and the sale that used it.</summary>
+    Task UpdatePreApprovalAsync(PreApproval approval, CancellationToken ct);
+    Task<IReadOnlyList<PreApprovalSummaryDto>> GetPreApprovalsAsync(PreApprovalStatus? status, CancellationToken ct);
+
+    /// <summary>What the insurer has taken on for this card since a date, rejections excluded (annual limit).</summary>
+    Task<decimal> GetInsurerShareSinceAsync(int cardId, DateTime sinceUtc, CancellationToken ct);
+}
+
+/// <summary>Insured sales, claim batches and insurer payments (INS-05, INS-07, INS-08, INS-09).</summary>
+public interface IClaimRepository
+{
+    Task<long> AddInsuranceSaleAsync(InsuranceSale sale, CancellationToken ct);
+    Task<InsuranceSale?> GetBySaleIdAsync(long saleId, CancellationToken ct);
+    Task<IReadOnlyList<InsuranceSale>> GetBySaleIdsAsync(IEnumerable<long> saleIds, CancellationToken ct);
+
+    /// <summary>Saves status, paid and rejected amounts, reason, batch and resubmission count.</summary>
+    Task UpdateInsuranceSalesAsync(IEnumerable<InsuranceSale> sales, CancellationToken ct);
+
+    /// <summary>
+    /// Unclaimed insured sales of an insurer sold in a Cairo calendar month, or earlier (resubmissions),
+    /// and the Ids of those whose prescription has an image (BR-INS-3).
+    /// </summary>
+    Task<(IReadOnlyList<InsuranceSale> Sales, IReadOnlySet<long> WithPrescriptionImage)> GetClaimCandidatesAsync(int insurerId,
+        int year, int month, CancellationToken ct);
+
+    Task<int> AddBatchAsync(ClaimBatch batch, CancellationToken ct);
+    Task<ClaimBatch?> GetBatchAsync(int batchId, CancellationToken ct);
+    Task UpdateBatchAsync(ClaimBatch batch, CancellationToken ct);
+    Task<IReadOnlyList<InsuranceSale>> GetBatchSalesAsync(int batchId, CancellationToken ct);
+    Task<long> AddPaymentAsync(int batchId, decimal amount, string reference, DateOnly receivedOn, int recordedBy,
+        DateTime recordedAtUtc, CancellationToken ct);
+
+    /// <summary>INS-07: one row per claimed line, with patient, member, prescription and approval details.</summary>
+    Task<IReadOnlyList<ClaimFileRow>> GetClaimFileRowsAsync(int batchId, CancellationToken ct);
+
+    /// <summary>INS-09: claimed, paid, rejected and outstanding per insurer and status between two Cairo dates.</summary>
+    Task<IReadOnlyList<ClaimStatusLine>> GetClaimsReportAsync(DateOnly from, DateOnly to, CancellationToken ct);
+    Task<IReadOnlyList<RejectionReasonLine>> GetRejectionReasonsAsync(DateOnly from, DateOnly to, CancellationToken ct);
+
+    /// <summary>INS-09: outstanding claimed amounts per insurer by age since submission.</summary>
+    Task<IReadOnlyList<AgeingLine>> GetAgeingAsync(DateOnly today, CancellationToken ct);
 }
 
 #endregion
