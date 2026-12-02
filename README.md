@@ -42,7 +42,8 @@ This build is the **core slice** the BRD's delivery plan puts first (months 1-6)
 **prescriptions with clinical checks (8.6)**, the **digital controlled-drugs register (8.7)** and
 **multi-branch transfers with HQ views (8.8)**, **insurance with monthly claims (8.10)**, **customers, loyalty
 and credit accounts (8.11)**, **online orders with delivery (8.12)**, the **hospital inpatient pharmacy
-(8.13)** and **reports with the owner's dashboard (8.14)**. The section
+(8.13)**, **reports with the owner's dashboard (8.14)** and **AI demand forecasting with reorder suggestions
+(8.15)**. The section
 [BRD coverage](#-brd-coverage) lists exactly what is built, what is partial and what is not started.
 
 <table>
@@ -468,6 +469,45 @@ flowchart LR
   messages still wait for the allowed hours. A run that was missed (server down) runs once, then the
   schedule moves to its next time.
 
+### AI demand forecasting and reorder suggestions (BRD 8.15)
+
+```mermaid
+flowchart LR
+    H[("📈 Weekly sales per item<br/>2 years · net of returns<br/>+ ward issues")] --> CAT["🗂️ Category seasons<br/>month · Ramadan · Eids · holidays"]
+    H --> M{"Weeks of history?"}
+    CAT --> M
+    M -->|"≥ 8 weeks (BR-AI-1)"| F["🔮 Forecast 4–12 weeks<br/>damped trend or Croston<br/>range · MAPE · WAPE"]
+    M -->|"< 8 weeks"| MM["📏 Min / max levels"]
+    F --> P["🧮 Order = demand for lead time + review<br/>+ safety stock − on hand − on order<br/>→ boxes, supplier minimum"]
+    MM --> P
+    FB["👍 Past decisions (AI-06)"] --> P
+    P --> S["💡 Suggestion + reason (AR/EN)"]
+    S -->|accept · edit · reject| U["👤 Clerk"]
+    U -->|"order accepted (BR-AI-2)"| PO["🧾 Purchase orders<br/>one per supplier → approval"]
+    F --> C["🅰️ ABC / XYZ · dead · slow"]
+```
+
+- **Every night each dispensing branch is forecast** (or on demand): its weekly sales of the last two
+  years, Saturday to Friday, net of returns; a hospital pharmacy's ward issues count as demand too.
+- **Seasons are learned per category** (ATC therapeutic group, else OTC/Rx) from all its items together
+  (AI-02): each month against the year around it, and Ramadan, Eid al-Fitr, Eid al-Adha and public
+  holidays (Coptic Christmas, Sham el-Nessim and the fixed ones) against the weeks around them. The
+  Hijri dates come from the Umm al-Qura calendar, so Ramadan moves eleven days a year by itself.
+  While there is little data, each effect is pulled toward "no effect".
+- **Each item is forecast** for 4 to 12 weeks (AI-01): damped-trend exponential smoothing on its
+  de-seasonalised history; Croston's method when it sells in few weeks; and its own average with the
+  category's season when it is new (under 8 weeks). Every week has an 80% range, and the item shows the
+  MAPE and WAPE of the last 12 weeks' one-week-ahead forecasts (AI-05).
+- **Suggestions** (AI-03, AC-AI-1): demand for the supplier's lead time plus the review period, plus
+  safety stock (95% service), minus on hand and on order, in whole boxes and at least the supplier's
+  minimum. Each says why, in Arabic and English. A branch with under 8 weeks of history uses its
+  min/max levels instead (BR-AI-1).
+- **Users decide** (AI-06): accept, edit or reject; the median of an item's last decisions scales its
+  next suggestion (between ×0.5 and ×1.5), and the reason says so. Accepted suggestions become purchase
+  orders, one per supplier, which then need the usual approval; **a run never orders** (BR-AI-2).
+- **ABC/XYZ** (AI-04): A/B/C by the year's sales value (80/15/5%), X/Y/Z by how much weekly demand varies;
+  dead stock (no sale in 90 days) and slow stock (over 180 days of cover), as a matrix and a list.
+
 ---
 
 ## 🧩 Design patterns
@@ -573,6 +613,8 @@ A use case lives in one file with the regions `Command`/`Query`, `Validator`, `H
 | 🧺 Carts and MAR | `GET/POST /api/hospital/wards/{id}/cart`, `GET /api/hospital/wards/{id}/mar`, `POST /api/hospital/doses/{id}/administration`, `POST /api/hospital/doses/returns` |
 | 💰 Patient charges | `GET /api/hospital/admissions/{id}/bill`, `GET .../bill/export`, `GET .../discharge-summary` |
 | 📊 Reports | `GET /api/reports/dashboard?branchId=`, `GET /api/reports` (library), `GET /api/reports/{code}?from=&to=&groupBy=&branchId=&itemId=&supplierId=&cashierId=&days=`, `GET /api/reports/{code}/export?format=Xlsx\|Csv&lang=ar\|en` |
+| 🔮 Forecasts | `POST /api/branches/{id}/forecast/run?horizonWeeks=`, `GET .../forecast/items/{itemId}`, `GET .../forecast/analysis?abc=&xyz=&deadOnly=&slowOnly=` |
+| 💡 Reorder suggestions | `GET /api/branches/{id}/reorder-suggestions?lang=`, `POST .../reorder-suggestions/decisions`, `POST .../reorder-suggestions/order`, `PUT /api/suppliers/{id}/items/{itemId}/terms` |
 | ⏰ Report schedules | `GET/POST /api/reports/schedules`, `POST /api/reports/schedules/{id}/send-now`, `.../disable` |
 | 🔗 Webhooks | `POST /api/webhooks/whatsapp/{tenantId}`, `POST /api/webhooks/online-payment` (shared-secret header) |
 | 🛡️ Privacy | `GET /api/customers/{id}/data-export`, `POST /api/customers/{id}/anonymise` |
@@ -602,7 +644,7 @@ WhatsApp/SMS queue every minute.
 | 8.12 | Online orders | 🟡 Core built |
 | 8.13 | Hospital | 🟡 Core built |
 | 8.14 | Reports | 🟡 Core built |
-| 8.15 | AI | ⚪ Not started |
+| 8.15 | AI | 🟢 Built |
 | 8.16 | Integrations | ⚪ Not started |
 
 <details open>
@@ -626,6 +668,7 @@ WhatsApp/SMS queue every minute.
 | 8.12 Online orders | ONL-04, ONL-05, ONL-06, ONL-08, ONL-10, ONL-11; BR-ONL-1, 3; AC-ONL-1 |
 | 8.13 Hospital | HSP-02, HSP-03, HSP-04, HSP-06, HSP-07, HSP-09; BR-HSP-1, 2; AC-HSP-1; US-HSP-2 |
 | 8.14 Reports | REP-01, REP-02, REP-05; BR-REP-1, 2; AC-REP-1; US-REP-2, US-REP-3 |
+| 8.15 AI | AI-01 to AI-06; BR-AI-1, 2; AC-AI-1; US-AI-1, US-AI-2 |
 
 </details>
 
@@ -724,7 +767,7 @@ WhatsApp/SMS queue every minute.
 SUB-02, 05, 07-10, 13-18 · USR-05, 06, 08, 09, 13, 14 · POS-06 (always blocks), 08, 11, 12,
 17-21 · INV-03, 10, 11, 13-16 · PUR-02, 05, 08, 09, 11-13 · ACC-01, 02, 08-13 · HSP-05 (ward stock
 requests, floor stock and par levels), HSP-10 (crash carts) · REP-09 (custom report builder) · and the
-whole of 8.15 AI, 8.16 Integrations.
+whole of 8.16 Integrations.
 
 </details>
 
@@ -816,6 +859,19 @@ whole of 8.15 AI, 8.16 Integrations.
     shown as over 90 days.
 35. **Report roles** (seed): owners and branch managers get every report, the dashboard and schedules;
     accountants every report and the dashboard; pharmacists and inventory clerks the inventory reports.
+36. **The forecasting is written in C#, not bought**: classic, explainable models (damped Holt,
+    Croston-SBA, seasonal indices) run inside the application, the same input always gives the same
+    output, and every number in a suggestion can be traced. Machine-learning models can replace the
+    forecaster behind the same contract later (`ModelVersion` is saved on every forecast).
+37. **Forecast weeks run Saturday to Friday** (the Egyptian working week), in Cairo time; the current,
+    incomplete week is never part of the history.
+38. **Lead time and minimum order** come from the supplier's terms for the item; without terms, 3 days
+    and one box. The supplier is the preferred one, else the last one the item was received from, and
+    the cost of a box is the last receipt's.
+39. **One open suggestion per item**: a new run expires the undecided ones, and an item already accepted
+    but not yet ordered is not suggested again.
+40. **AI roles** (seed): owners, branch managers and inventory clerks see forecasts and decide
+    suggestions; ordering them needs the purchase-order permission.
 
 ---
 
@@ -828,7 +884,7 @@ whole of 8.15 AI, 8.16 Integrations.
 | Check | Result |
 |---|---|
 | Compile | ✅ Warning-free on the .NET 10 SDK with stand-ins for Dapper and Microsoft.Data.SqlClient (the .NET 11 SDK and NuGet were not reachable where this was built) |
-| Behaviour | ✅ 419 checks of the use cases and domain rules pass against in-memory repositories |
+| Behaviour | ✅ 455 checks of the use cases and domain rules pass against in-memory repositories |
 | HTTP | ✅ Run end to end with in-memory repositories: sign-up, login, token, permissions, sale, return, shift report, webhook, background jobs |
 | SQL syntax | ✅ Scripts pass a T-SQL syntax parser; every procedure name and parameter matches its C# call |
 | Build on .NET 11 | ❌ Not done |

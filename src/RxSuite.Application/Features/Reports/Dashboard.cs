@@ -56,7 +56,7 @@ public sealed class AlertsRow
     public decimal NearExpiryValue { get; set; }
     public int LowStockItems { get; set; }
 
-    /// <summary>e-Receipts not yet accepted by the ETA (draft, queued or invalid).</summary>
+    /// <summary>e-Receipts not yet accepted by the ETA (draft, queued, submitted or invalid).</summary>
     public int EtaPending { get; set; }
     public decimal InsuranceOutstanding { get; set; }
 }

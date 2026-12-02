@@ -1,5 +1,7 @@
 using RxSuite.Application.Common;
+using RxSuite.Application.Features.Forecasting;
 using RxSuite.Application.Features.Reports;
+using RxSuite.Domain.Forecasting;
 using RxSuite.Domain.Reports;
 using RxSuite.Application.Features.Catalog;
 using RxSuite.Application.Features.Clinical;
@@ -648,6 +650,47 @@ public interface IReportScheduleRepository
 public interface IReportFileWriter
 {
     ExportedFile Write(ReportTable table, ReportFormat format, bool arabic);
+}
+
+#endregion
+
+#region Demand forecasting (BRD 8.15)
+
+/// <summary>
+/// REPOSITORY for forecasts and reorder suggestions (15_Forecasting.sql). A run happens at night with no
+/// user, so the methods it uses take the tenant explicitly; the screens use the current user's tenant.
+/// </summary>
+public interface IForecastRepository
+{
+    #region A run (explicit tenant)
+
+    Task<IReadOnlyList<WeeklySales>> GetWeeklySalesAsync(int tenantId, int branchId, DateOnly fromWeek, DateOnly toWeekExclusive, int? itemId,
+        CancellationToken ct);
+    Task<IReadOnlyList<ForecastItemContext>> GetItemContextAsync(int tenantId, int branchId, DateOnly today, CancellationToken ct);
+    Task<IReadOnlyList<SuggestionDecisionRow>> GetDecisionsAsync(int tenantId, int branchId, DateTime sinceUtc, CancellationToken ct);
+
+    /// <summary>Replaces the branch's forecasts and analysis, expires undecided suggestions and adds the new ones; returns the run id.</summary>
+    Task<int> SaveRunAsync(ForecastRun run, IReadOnlyList<ItemForecast> forecasts, IReadOnlyList<ItemStats> stats,
+        IReadOnlyList<ReorderSuggestion> suggestions, CancellationToken ct);
+
+    /// <summary>Every tenant's dispensing branches with no run since the given time (the nightly job).</summary>
+    Task<IReadOnlyList<(int TenantId, int BranchId)>> GetBranchesDueAsync(DateTime noRunSinceUtc, int max, CancellationToken ct);
+
+    #endregion
+
+    #region Screens (current tenant)
+
+    Task<ForecastRunRow?> GetLastRunAsync(int branchId, CancellationToken ct);
+    Task<IReadOnlyList<ForecastWeekRow>> GetForecastAsync(int branchId, int itemId, CancellationToken ct);
+    Task<IReadOnlyList<ItemStats>> GetStatsAsync(int branchId, int? itemId, CancellationToken ct);
+    Task<IReadOnlyList<ReorderSuggestion>> GetSuggestionsAsync(int branchId, bool openOnly, CancellationToken ct);
+    Task<IReadOnlyList<ReorderSuggestion>> GetSuggestionsByIdsAsync(IEnumerable<int> ids, CancellationToken ct);
+    Task UpdateSuggestionsAsync(IEnumerable<ReorderSuggestion> suggestions, CancellationToken ct);
+
+    /// <summary>AI-03: a supplier's lead time and minimum order for an item, and whether it is the preferred source.</summary>
+    Task SetSupplierTermsAsync(int supplierId, int itemId, int leadTimeDays, int minOrderBoxes, bool isPreferred, CancellationToken ct);
+
+    #endregion
 }
 
 #endregion

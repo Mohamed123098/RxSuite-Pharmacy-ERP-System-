@@ -1,6 +1,7 @@
 using RxSuite.Application.Abstractions;
 using RxSuite.Application.Features.Customers;
 using RxSuite.Application.Features.Inventory;
+using RxSuite.Application.Features.Forecasting;
 using RxSuite.Application.Features.Platform;
 using RxSuite.Application.Features.Reports;
 using RxSuite.Application.Features.Tax;
@@ -51,7 +52,8 @@ internal abstract class PeriodicJob(IServiceScopeFactory scopes, ILogger logger,
 /// Once a day (checked hourly, so a restart never skips a day):
 /// - subscriptions: trial or paid period over -> Grace, grace over -> ReadOnly (BR-SUB-4);
 /// - stock: expired batches go to quarantine (INV-08, AC-INV-1);
-/// - loyalty: points past their expiry date are written off (CRM-04).
+/// - loyalty: points past their expiry date are written off (CRM-04);
+/// - forecasting: each branch's demand forecast and reorder suggestions are refreshed (AI-01, AI-03).
 /// </summary>
 internal sealed class NightlyJobsService(IServiceScopeFactory scopes, ILogger<NightlyJobsService> logger, IClock clock)
     : PeriodicJob(scopes, logger, TimeSpan.FromHours(1))
@@ -65,9 +67,11 @@ internal sealed class NightlyJobsService(IServiceScopeFactory scopes, ILogger<Ni
         var tenants = await dispatcher.SendAsync(new RefreshSubscriptionStatusesCommand(), ct);
         var batches = await dispatcher.SendAsync(new QuarantineExpiredBatchesCommand(), ct);
         var points = await dispatcher.SendAsync(new ExpireLoyaltyPointsCommand(), ct);
+        var forecasts = await dispatcher.SendAsync(new RunDueForecastsCommand(), ct);   // BRD 8.15: forecasts and reorder suggestions
 
-        logger.LogInformation("Nightly jobs: {Tenants} tenant status change(s), {Batches} batch(es) quarantined, {Points} point(s) expired",
-            tenants.IsSuccess ? tenants.Value : 0, batches.IsSuccess ? batches.Value : 0, points.IsSuccess ? points.Value : 0);
+        logger.LogInformation("Nightly jobs: {Tenants} tenant status change(s), {Batches} batch(es) quarantined, {Points} point(s) expired, {Branches} branch forecast(s)",
+            tenants.IsSuccess ? tenants.Value : 0, batches.IsSuccess ? batches.Value : 0, points.IsSuccess ? points.Value : 0,
+            forecasts.IsSuccess ? forecasts.Value : 0);
         _lastRun = clock.Today;
     }
 }

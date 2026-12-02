@@ -1384,3 +1384,110 @@ CREATE TABLE dbo.ReportScheduleRecipients
 CREATE INDEX IX_Sales_Report ON dbo.Sales (TenantId, SoldAtUtc, BranchId);
 CREATE INDEX IX_SaleReturns_Report ON dbo.SaleReturns (TenantId, ReturnedAtUtc, BranchId);
 -- #endregion
+
+-- #region Demand forecasting (BRD 8.15)
+-- AI-03: a supplier's lead time and minimum order for an item, and the preferred source.
+CREATE TABLE dbo.SupplierItemTerms
+(
+    TenantId      INT NOT NULL,
+    SupplierId    INT NOT NULL CONSTRAINT FK_SupplierItemTerms_Suppliers REFERENCES dbo.Suppliers (Id),
+    ItemId        INT NOT NULL CONSTRAINT FK_SupplierItemTerms_Items REFERENCES dbo.Items (Id),
+    LeadTimeDays  INT NOT NULL CONSTRAINT CK_SupplierItemTerms_LeadTime CHECK (LeadTimeDays BETWEEN 0 AND 90),
+    MinOrderBoxes INT NOT NULL CONSTRAINT CK_SupplierItemTerms_Minimum CHECK (MinOrderBoxes >= 1),
+    IsPreferred   BIT NOT NULL,
+    CONSTRAINT PK_SupplierItemTerms PRIMARY KEY (SupplierId, ItemId)
+);
+-- One preferred supplier per item.
+CREATE UNIQUE INDEX UX_SupplierItemTerms_Preferred ON dbo.SupplierItemTerms (TenantId, ItemId) WHERE IsPreferred = 1;
+
+CREATE TABLE dbo.ForecastRuns
+(
+    Id             INT IDENTITY(1,1) NOT NULL CONSTRAINT PK_ForecastRuns PRIMARY KEY,
+    TenantId       INT          NOT NULL,
+    BranchId       INT          NOT NULL CONSTRAINT FK_ForecastRuns_Branches REFERENCES dbo.Branches (Id),
+    RunAtUtc       DATETIME2(0) NOT NULL,
+    ModelVersion   NVARCHAR(30) NOT NULL,
+    Basis          TINYINT      NOT NULL,  -- 1 Forecast, 2 MinMax (BR-AI-1)
+    WeeksOfHistory INT          NOT NULL,
+    HorizonWeeks   INT          NOT NULL,
+    ItemsForecast  INT          NOT NULL,
+    Suggestions    INT          NOT NULL,
+    Wape           DECIMAL(9,1) NULL       -- AI-05, weighted by sales value
+);
+CREATE INDEX IX_ForecastRuns_Branch ON dbo.ForecastRuns (TenantId, BranchId, RunAtUtc DESC);
+
+-- Key data "Forecast": item, branch, week, forecast quantity, confidence range, model version. The latest run only.
+CREATE TABLE dbo.Forecasts
+(
+    TenantId       INT           NOT NULL,
+    BranchId       INT           NOT NULL,
+    ItemId         INT           NOT NULL CONSTRAINT FK_Forecasts_Items REFERENCES dbo.Items (Id),
+    WeekStart      DATE          NOT NULL,  -- Saturday
+    Quantity       DECIMAL(18,2) NOT NULL,  -- smallest units
+    Low            DECIMAL(18,2) NOT NULL,  -- 80% range
+    High           DECIMAL(18,2) NOT NULL,
+    SeasonalFactor DECIMAL(9,3)  NOT NULL,
+    Events         NVARCHAR(100) NOT NULL,  -- Ramadan, EidAlFitr, EidAlAdha, PublicHoliday
+    Method         TINYINT       NOT NULL,  -- 1 Smoothing, 2 Intermittent, 3 CategoryPattern
+    ModelVersion   NVARCHAR(30)  NOT NULL,
+    RunId          INT           NOT NULL CONSTRAINT FK_Forecasts_Runs REFERENCES dbo.ForecastRuns (Id),
+    CONSTRAINT PK_Forecasts PRIMARY KEY (BranchId, ItemId, WeekStart)
+);
+
+-- AI-04 / AI-05: each item's classes, movement and accuracy at the branch, from the latest run.
+CREATE TABLE dbo.ForecastItemStats
+(
+    TenantId       INT           NOT NULL,
+    BranchId       INT           NOT NULL,
+    ItemId         INT           NOT NULL CONSTRAINT FK_ForecastItemStats_Items REFERENCES dbo.Items (Id),
+    RunId          INT           NOT NULL CONSTRAINT FK_ForecastItemStats_Runs REFERENCES dbo.ForecastRuns (Id),
+    ItemName       NVARCHAR(200) NOT NULL,
+    Method         TINYINT       NULL,
+    WeeksOfHistory INT           NOT NULL,
+    AverageWeekly  DECIMAL(18,2) NOT NULL,
+    Cv             DECIMAL(9,3)  NULL,
+    Mape           DECIMAL(9,1)  NULL,
+    Wape           DECIMAL(9,1)  NULL,
+    Abc            TINYINT       NOT NULL,  -- 1 A, 2 B, 3 C
+    Xyz            TINYINT       NOT NULL,  -- 1 X, 2 Y, 3 Z
+    IsDead         BIT           NOT NULL,
+    IsSlow         BIT           NOT NULL,
+    DaysOfCover    DECIMAL(18,1) NULL,
+    OnHandUnits    INT           NOT NULL,
+    StockValue     DECIMAL(18,2) NOT NULL,
+    SalesValue     DECIMAL(18,2) NOT NULL,
+    LastSoldAtUtc  DATETIME2(0)  NULL,
+    CONSTRAINT PK_ForecastItemStats PRIMARY KEY (BranchId, ItemId)
+);
+
+-- AI-03 / AI-06 / BR-AI-2: a suggested purchase and the user's decision.
+CREATE TABLE dbo.ReorderSuggestions
+(
+    Id               INT IDENTITY(1,1) NOT NULL CONSTRAINT PK_ReorderSuggestions PRIMARY KEY,
+    TenantId         INT           NOT NULL,
+    BranchId         INT           NOT NULL CONSTRAINT FK_ReorderSuggestions_Branches REFERENCES dbo.Branches (Id),
+    ItemId           INT           NOT NULL CONSTRAINT FK_ReorderSuggestions_Items REFERENCES dbo.Items (Id),
+    ItemName         NVARCHAR(200) NOT NULL,
+    SupplierId       INT           NULL CONSTRAINT FK_ReorderSuggestions_Suppliers REFERENCES dbo.Suppliers (Id),
+    Basis            TINYINT       NOT NULL,  -- 1 Forecast, 2 MinMax
+    ForecastUnits    DECIMAL(18,2) NOT NULL,
+    SafetyStockUnits DECIMAL(18,2) NOT NULL,
+    OnHandUnits      INT           NOT NULL,
+    OnOrderUnits     INT           NOT NULL,
+    UnitsPerBox      INT           NOT NULL,
+    SuggestedBoxes   INT           NOT NULL CONSTRAINT CK_ReorderSuggestions_Boxes CHECK (SuggestedBoxes >= 1),
+    UnitCost         DECIMAL(18,2) NOT NULL,  -- last cost of a box
+    ReasonEn         NVARCHAR(600) NOT NULL,
+    ReasonAr         NVARCHAR(600) NOT NULL,
+    ModelVersion     NVARCHAR(30)  NOT NULL,
+    Status           TINYINT       NOT NULL,  -- 1 Pending, 2 Accepted, 3 Edited, 4 Rejected, 5 Ordered, 6 Expired
+    FinalBoxes       INT           NULL,
+    DecidedBy        INT           NULL CONSTRAINT FK_ReorderSuggestions_Users REFERENCES dbo.Users (Id),
+    DecidedAtUtc     DATETIME2(0)  NULL,
+    DecisionNote     NVARCHAR(300) NULL,
+    PurchaseOrderId  INT           NULL CONSTRAINT FK_ReorderSuggestions_Orders REFERENCES dbo.PurchaseOrders (Id),
+    CreatedAtUtc     DATETIME2(0)  NOT NULL
+);
+CREATE INDEX IX_ReorderSuggestions_Open ON dbo.ReorderSuggestions (TenantId, BranchId, Status) WHERE Status IN (1, 2, 3);
+CREATE INDEX IX_ReorderSuggestions_Decided ON dbo.ReorderSuggestions (TenantId, BranchId, ItemId, DecidedAtUtc) WHERE DecidedAtUtc IS NOT NULL;
+-- #endregion

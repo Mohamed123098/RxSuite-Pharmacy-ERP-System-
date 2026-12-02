@@ -758,3 +758,45 @@ Content-Type: application/json
 ###
 POST {{host}}/api/reports/schedules/1/send-now
 Authorization: Bearer {{token}}
+
+### ================= AI demand forecasting (BRD 8.15) =================
+### 78. AI-03: a supplier's lead time and minimum order for an item
+PUT {{host}}/api/suppliers/1/items/1/terms
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "leadTimeDays": 5, "minOrderBoxes": 2, "isPreferred": true }
+
+### 79. Run the branch's forecast now (it also runs every night), 12 weeks ahead
+POST {{host}}/api/branches/1/forecast/run?horizonWeeks=12
+Authorization: Bearer {{token}}
+
+### 80. AC-AI-1: reorder suggestions with forecast demand, stock, suggested boxes and the reason
+GET {{host}}/api/branches/1/reorder-suggestions?lang=ar
+Authorization: Bearer {{token}}
+
+### 81. AI-06: accept one, order fewer of another, reject a third
+POST {{host}}/api/branches/1/reorder-suggestions/decisions
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "decisions": [
+    { "suggestionId": 1, "action": "Accept" },
+    { "suggestionId": 2, "action": "Edit", "boxes": 3, "note": "small shelf" },
+    { "suggestionId": 3, "action": "Reject", "note": "being discontinued" } ] }
+
+### 82. BR-AI-2: the accepted suggestions become purchase orders (one per supplier) for approval
+POST {{host}}/api/branches/1/reorder-suggestions/order
+Authorization: Bearer {{token}}
+
+### 83. Forecast view of one item (history, forecast with range, MAPE/WAPE, classes)
+GET {{host}}/api/branches/1/forecast/items/1
+Authorization: Bearer {{token}}
+
+### 84. AI-04 / US-AI-2: ABC/XYZ matrix, and dead stock only
+GET {{host}}/api/branches/1/forecast/analysis
+Authorization: Bearer {{token}}
+
+###
+GET {{host}}/api/branches/1/forecast/analysis?deadOnly=true
+Authorization: Bearer {{token}}

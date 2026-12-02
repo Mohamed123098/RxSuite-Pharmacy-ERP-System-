@@ -172,7 +172,7 @@ BEGIN
          WHERE br.Type <> 2 AND ISNULL(bs.IsHidden, 0) = 0 AND ISNULL(bs.MinStock, i.ReorderLevel) > 0
            AND ISNULL(s.Available, 0) <= ISNULL(bs.MinStock, i.ReorderLevel)) AS LowStockItems,
         (SELECT COUNT(*) FROM dbo.EtaDocuments d JOIN dbo.fn_Report_Branches(@TenantId, @BranchIdsJson) br ON br.Id = d.BranchId
-         WHERE d.TenantId = @TenantId AND d.Status IN (1, 2, 5)) AS EtaPending,
+         WHERE d.TenantId = @TenantId AND d.Status IN (1, 2, 3, 5)) AS EtaPending,  -- draft, queued, submitted, invalid
         (SELECT ISNULL(SUM(x.InsurerShare - x.PaidAmount - x.RejectedAmount), 0)
          FROM dbo.InsuranceSales x JOIN dbo.fn_Report_Branches(@TenantId, @BranchIdsJson) br ON br.Id = x.BranchId
          WHERE x.TenantId = @TenantId AND x.Status IN (1, 2, 4)) AS InsuranceOutstanding;

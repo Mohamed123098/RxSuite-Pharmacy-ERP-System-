@@ -20,6 +20,7 @@ public sealed class BusinessRules
     public CustomerRules Customers { get; init; } = new();
     public OnlineRules Online { get; init; } = new();
     public HospitalRules Hospital { get; init; } = new();
+    public ForecastingRules Forecasting { get; init; } = new();
 }
 
 #region Subscription (BRD 8.1)
@@ -180,6 +181,34 @@ public sealed class HospitalRules
 
     /// <summary>HSP-04: the hours a ward cart covers.</summary>
     public int CartHours { get; init; } = 24;
+}
+
+/// <summary>BRD 8.15 demand forecasting and reorder suggestions.</summary>
+public sealed class ForecastingRules
+{
+    /// <summary>BR-AI-1: weeks of sales history a branch needs before forecasts are used; below it, min/max.</summary>
+    public int MinHistoryWeeks { get; init; } = 8;
+
+    /// <summary>AI-01: weeks forecast ahead (4 to 12).</summary>
+    public int HorizonWeeks { get; init; } = 12;
+
+    /// <summary>Weeks of history read (two years, so each month and event is seen twice).</summary>
+    public int MaxHistoryWeeks { get; init; } = 104;
+
+    /// <summary>AI-03: lead time when the supplier's terms for the item are not set.</summary>
+    public int DefaultLeadTimeDays { get; init; } = 3;
+
+    /// <summary>AI-03: days until the next order is reviewed; the order covers lead time + this.</summary>
+    public int ReviewDays { get; init; } = 7;
+
+    /// <summary>Safety factor for the service level (1.65 ≈ 95% of periods without a stock-out).</summary>
+    public double ServiceLevelZ { get; init; } = 1.65;
+
+    /// <summary>AI-04: no sale for this many days with stock on hand = dead stock.</summary>
+    public int DeadStockDays { get; init; } = 90;
+
+    /// <summary>AI-04: more stock than this many days of demand = slow stock.</summary>
+    public int SlowCoverDays { get; init; } = 180;
 }
 
 #endregion

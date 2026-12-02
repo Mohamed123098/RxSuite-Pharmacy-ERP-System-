@@ -63,6 +63,8 @@ public static class Permissions
     public const string ReportsInventory = "reports.inventory";  // REP-04: stock value, expiry, dead and slow stock, adjustments
     public const string ReportsPurchasing = "reports.purchasing"; // REP-05: purchases, price changes, bonus, supplier ageing
     public const string ReportsSchedule = "reports.schedule";    // REP-08: reports sent on a schedule
+    public const string AiForecast = "ai.forecast";              // AI-01/04/05: forecasts, ABC/XYZ, dead and slow stock
+    public const string AiSuggestions = "ai.suggestions";        // AI-03/06: decide reorder suggestions
 }
 
 #endregion
