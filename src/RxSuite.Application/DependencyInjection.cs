@@ -68,6 +68,7 @@ public static class DependencyInjection
         services.AddScoped<IClinicalCheckService, ClinicalCheckService>();
         services.AddScoped<IDispensingPlanner, DispensingPlanner>();
         services.AddScoped<IInsuranceAtTill, InsuranceAtTill>();
+        services.AddScoped<ICustomerAtTill, CustomerAtTill>();
     }
 
     #endregion

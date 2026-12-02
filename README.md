@@ -40,7 +40,8 @@ the front end.
 
 This build is the **core slice** the BRD's delivery plan puts first (months 1-6), plus
 **prescriptions with clinical checks (8.6)**, the **digital controlled-drugs register (8.7)** and
-**multi-branch transfers with HQ views (8.8)** and **insurance with monthly claims (8.10)**. The section
+**multi-branch transfers with HQ views (8.8)**, **insurance with monthly claims (8.10)** and **customers, loyalty
+and credit accounts (8.11)**. The section
 [BRD coverage](#-brd-coverage) lists exactly what is built, what is partial and what is not started.
 
 <table>
@@ -305,6 +306,46 @@ flowchart LR
   prescription image are listed as excluded (BR-INS-3). A rejected amount is resubmitted into the next
   batch, and what was already paid is kept.
 
+### Customers, points and the account (BRD 8.11)
+
+```mermaid
+flowchart LR
+    A[Cashier types the mobile<br/>US-CRM-1] --> B[Customer on the receipt<br/>or from Rx / insurance card]
+    B --> C{Pays with}
+    C -->|points| D[Oldest points first<br/>value = points x point value]
+    C -->|account| E[Within the credit limit]
+    C -->|cash, card...| F[Receipt saved]
+    D --> F
+    E --> F
+    F --> G[Points earned on what<br/>the customer paid]
+    F --> H[Refill reminder:<br/>runs out - 5 days]
+    H --> I{Reminder consent?}
+    I -->|yes| J[(WhatsApp / SMS queue<br/>9:00 - 21:00 Cairo)]
+    I -->|no| K[Skipped, reason kept]
+```
+
+- **One person, one record.** The customer is the same patient record that prescriptions, insurance
+  cards and the controlled register use, so the history is complete in every branch (CRM-03).
+  Mobiles are stored as 11 digits (`+20 100…` and `0100-…` are the same customer) and are unique.
+- **Health data** (allergies, conditions, refill reminders) is shown and changed only by pharmacists
+  and the owner (BR-CRM-2). A cashier sees the profile, points and account without it.
+- **Points** are earned on what the customer actually paid: the insurer's share and points spent do
+  not earn points. Each category has a multiplier (controlled medicines earn 0 by default), some items
+  can be excluded, and a tier (Silver, Gold…) multiplies the rate from its yearly threshold. Every
+  earning is a lot with its own expiry; spending uses the oldest points first; a nightly job writes off
+  what expired. A return takes back the points the returned part earned.
+- **Credit account:** a limit per customer; a sale can go on the account up to the limit; payments in
+  cash go into the cashier's shift as a pay-in, so the drawer still balances; the statement shows the
+  running balance. What points or the account paid is refunded to the account, never as cash.
+- **AC-CRM-1:** 30 days' supply on 1 March gives a reminder on 26 March (5 days' notice), only with the
+  customer's reminder consent. Days of supply come from the prescription's dose; a pharmacist can add
+  one by hand for other medicines. A refill replaces the waiting reminder.
+- **Campaigns** go to a segment (a condition such as diabetes, inactive N days, a branch, a tier) and
+  only to customers with marketing consent (BR-CRM-1).
+- **Privacy requests:** a JSON export of everything held; anonymisation removes personal and health
+  data, forfeits points, stops messages and deletes card images, while receipts, prescriptions and
+  the controlled register keep their own records (BR-CRM-3).
+
 ---
 
 ## 🧩 Design patterns
@@ -398,10 +439,16 @@ A use case lives in one file with the regions `Command`/`Query`, `Validator`, `H
 | 🛡️ Insurance | `GET/POST /api/insurance/insurers`, `POST /api/insurance/plans`, `POST /api/insurance/cards`, `GET /api/insurance/patients/{id}/cards`, `POST /api/insurance/cards/{id}/image`, `GET /api/insurance/cards/{id}/eligibility` |
 | ✅ Pre-approvals | `GET/POST /api/insurance/pre-approvals`, `POST /api/insurance/pre-approvals/{id}/decision`, `POST /api/insurance/pre-approvals/{id}/document` |
 | 💰 Claims | `POST /api/insurance/claims/batches`, `GET /api/insurance/claims/batches/{id}`, `.../submit`, `.../export`, `.../payments`, `POST /api/insurance/claims/resubmit`, `GET /api/insurance/claims/report`, `GET /api/insurance/claims/ageing` |
+| 👤 Customers | `GET/POST /api/customers`, `GET/PUT /api/customers/{id}`, `GET/POST /api/customers/{id}/consents`, `POST /api/customers/{id}/conditions`, `DELETE /api/customers/{id}/conditions/{code}`, `GET /api/customers/{id}/purchases` |
+| ⭐ Points | `GET/PUT /api/loyalty/program`, `GET /api/customers/{id}/points`, `POST /api/customers/{id}/points/adjustments` |
+| 💳 Accounts | `PUT /api/customers/{id}/credit-limit`, `POST /api/customers/{id}/credit/payments`, `.../credit/adjustments`, `GET /api/customers/{id}/credit/statement`, `GET /api/customers/credit-balances` |
+| 📣 Messages | `GET/POST /api/refill-reminders`, `POST /api/campaigns/preview`, `GET/POST /api/campaigns`, `POST /api/campaigns/{id}/send` |
+| 🛡️ Privacy | `GET /api/customers/{id}/data-export`, `POST /api/customers/{id}/anonymise` |
 | 🔐 Controlled register | `GET /api/controlled-register`, `GET /api/controlled-register/export`, `GET /api/controlled-register/monthly-summary`, `GET /api/controlled-register/status`, `POST /api/controlled-register/balance-checks`, `POST /api/controlled-register/{entryId}/corrections` |
 
-⏱️ **Background jobs** (`Api/BackgroundJobs`): nightly subscription status refresh and quarantine of
-expired batches; ETA queue submission every 30 seconds.
+⏱️ **Background jobs** (`Api/BackgroundJobs`): nightly subscription status refresh, quarantine of
+expired batches and expiry of points; ETA queue submission every 30 seconds; refill reminders and the
+WhatsApp/SMS queue every minute.
 
 ---
 
@@ -419,7 +466,7 @@ expired batches; ETA queue submission every 30 seconds.
 | 8.7 | Controlled drugs | 🟡 Core built |
 | 8.8 | Multi-branch and warehouse | 🟡 Core built |
 | 8.10 | Insurance | 🟡 Core built |
-| 8.11 | Customers & loyalty | ⚪ Not started |
+| 8.11 | Customers & loyalty | 🟡 Core built |
 | 8.12 | Online orders | ⚪ Not started |
 | 8.13 | Hospital | ⚪ Not started |
 | 8.14 | Reports | ⚪ Not started |
@@ -435,7 +482,7 @@ expired batches; ETA queue submission every 30 seconds.
 |---|---|
 | 8.1 Subscription | SUB-03, SUB-04, SUB-12; BR-SUB-1..4; AC-SUB-2 |
 | 8.2 Users & audit | USR-01, USR-03, USR-04, USR-12; BR-USR-2, 3, 4; AC-USR-1, 2, 3 |
-| 8.3 POS | POS-02, 03, 04, 05, 07, 16; BR-POS-1..6; AC-POS-2, 3, 4 |
+| 8.3 POS | POS-02, 03, 04, 05, 07, 09, 16; BR-POS-1..6; AC-POS-2, 3, 4 |
 | 8.4 Inventory | INV-08, INV-09, INV-12; BR-INV-1..3; AC-INV-1 |
 | 8.5 Purchasing | PUR-03, PUR-06, PUR-07; BR-PUR-1..4; AC-PUR-1, 2, 3 |
 | 8.9 ETA | ACC-04, ACC-06; BR-ACC-2, 3; AC-ACC-2 |
@@ -443,6 +490,7 @@ expired batches; ETA queue submission every 30 seconds.
 | 8.7 Controlled drugs | CTL-01, CTL-02, CTL-03, CTL-04, CTL-05, CTL-08; BR-CTL-2; AC-CTL-1 |
 | 8.8 Multi-branch | MBR-02, MBR-03, MBR-04, MBR-05; BR-MBR-1, 2, 3; AC-MBR-1 |
 | 8.10 Insurance | INS-01, INS-02, INS-03, INS-04, INS-05, INS-08, INS-09; BR-INS-1, 2, 3; AC-INS-1 |
+| 8.11 Customers & loyalty | CRM-01, CRM-02, CRM-03, CRM-04, CRM-06, CRM-07, CRM-08; BR-CRM-1, 2, 3; AC-CRM-1 |
 
 </details>
 
@@ -457,8 +505,9 @@ expired batches; ETA queue submission every 30 seconds.
   PIN covers discount, shift variance and stock adjustment; USR-10 licence stored and enforced, no
   30-day warning; USR-11 covers logins, price changes, discount overrides, returns, adjustments,
   recalls, user changes.
-- POS-01 search without typo tolerance; POS-10 cash, card, wallet, Fawry, InstaPay, split and the
-  insurer's share (8.10), without customer credit, loyalty or store credit; POS-13 the tax document is created and queued;
+- POS-01 search without typo tolerance; POS-10 cash, card, wallet, Fawry, InstaPay, split, the
+  insurer's share (8.10), points and the customer's account (8.11); store credit is the customer's
+  account, there are no gift vouchers; POS-13 the tax document is created and queued;
   POS-14 returns need the original receipt, non-resaleable items are refunded but not moved to a
   quarantine stock record; POS-15 server side only (idempotent offline ID).
 - INV-01/02 local items with barcodes and box/strip/unit; INV-04 no storage location; INV-05 cost is
@@ -495,6 +544,12 @@ expired batches; ETA queue submission every 30 seconds.
   Each insurer's Excel template, an insurer API and a zip of the supporting documents are not built.
 - INS-08 the accountant enters the paid and rejected amount of each sale; reading a remittance file
   to match payments automatically is not built.
+- CRM-01 one address per customer; the address book for deliveries comes with online orders (8.12).
+- CRM-05 reminders are queued and timed, but **no WhatsApp or SMS provider is connected**:
+  `UnconfiguredMessageGateway` keeps them in the queue. The reorder link points to a page that comes
+  with online orders (8.12).
+- CRM-07 segments: condition, inactive days, branch and tier; campaigns send immediately (no scheduling)
+  and the queue has no per-provider rate limit yet.
 - BR-CTL-1 controlled sales need the logged-in pharmacist and the patient's national ID on the server;
   the offline terminal itself is not built.
 
@@ -505,9 +560,9 @@ expired batches; ETA queue submission every 30 seconds.
 
 <br>
 
-SUB-02, 05, 07-10, 13-18 · USR-05, 06, 08, 09, 13, 14 · POS-06 (always blocks), 08, 09, 11, 12,
+SUB-02, 05, 07-10, 13-18 · USR-05, 06, 08, 09, 13, 14 · POS-06 (always blocks), 08, 11, 12,
 17-21 · INV-03, 10, 11, 13-16 · PUR-02, 05, 08, 09, 11-13 · ACC-01, 02, 08-13 · and the whole of
-8.11 Customers & loyalty, 8.12 Online orders, 8.13 Hospital, 8.14 Reports, 8.15 AI,
+8.12 Online orders, 8.13 Hospital, 8.14 Reports, 8.15 AI,
 8.16 Integrations.
 
 </details>
@@ -550,6 +605,21 @@ SUB-02, 05, 07-10, 13-18 · USR-05, 06, 08, 09, 13, 14 · POS-06 (always blocks)
     pre-approvals (`insurance.cards`). Any cashier can sell to an insured patient.
 15. **Pre-approval quantities are in the smallest unit** (tablets, capsules), the same unit the
     register and the stock use.
+16. **The customer is the patient.** BRD 8.11's customer and BRD 8.6's patient are one record, so
+    there is no second "customers" table to keep in step.
+17. **Refill reminders have their own consent**, next to data processing and marketing (CRM-02 asks
+    for those two). A reminder is a health message, so it is neither assumed nor covered by marketing.
+18. **Receipts paid with points or on the account are refunded to the account** (store credit), so a
+    refund never pays out cash the customer did not pay. Points used are therefore returned as account
+    money, not as points.
+19. **Controlled medicines get no refill reminder and earn no points by default**: they need a new
+    prescription each time, and their names should not travel by WhatsApp.
+20. **Anonymisation is refused** while the customer owes money (or holds credit) or an insurer still
+    has to answer for their sales; card images are deleted as the last step.
+21. **Customer roles** (seed): cashiers, pharmacists and branch managers register customers and record
+    consents; health data is for pharmacists and the owner; credit limits for the owner, branch
+    managers and accountants; campaigns for the owner and branch managers; privacy requests for the
+    owner only.
 
 ---
 
@@ -562,7 +632,7 @@ SUB-02, 05, 07-10, 13-18 · USR-05, 06, 08, 09, 13, 14 · POS-06 (always blocks)
 | Check | Result |
 |---|---|
 | Compile | ✅ Warning-free on the .NET 10 SDK with stand-ins for Dapper and Microsoft.Data.SqlClient (the .NET 11 SDK and NuGet were not reachable where this was built) |
-| Behaviour | ✅ 225 checks of the use cases and domain rules pass against in-memory repositories |
+| Behaviour | ✅ 288 checks of the use cases and domain rules pass against in-memory repositories |
 | HTTP | ✅ Run end to end with in-memory repositories: sign-up, login, token, permissions, sale, return, shift report, webhook, background jobs |
 | SQL syntax | ✅ Scripts pass a T-SQL syntax parser; every procedure name and parameter matches its C# call |
 | Build on .NET 11 | ❌ Not done |

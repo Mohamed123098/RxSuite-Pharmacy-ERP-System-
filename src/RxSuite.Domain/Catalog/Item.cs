@@ -13,6 +13,9 @@ public enum UnitType : byte { Box = 1, Strip = 2, Unit = 3 }
 /// <summary>CTL-01: the official control table a medicine is on. None for ordinary items.</summary>
 public enum ControlSchedule : byte { None = 0, Narcotic = 1, Psychotropic = 2 }
 
+/// <summary>The three groups the BRD prices, covers and rewards differently (INS-01, CRM-04).</summary>
+public enum ItemCategory : byte { Prescription = 1, OverTheCounter = 2, Controlled = 3 }
+
 #endregion
 
 #region Item
@@ -153,6 +156,8 @@ public sealed class Item : TenantEntity<int>
 
     /// <summary>Rx-only and controlled items can only leave the pharmacy through a licensed pharmacist.</summary>
     public bool RequiresPharmacist => IsRxOnly || IsControlled;
+
+    public ItemCategory Category => IsControlled ? ItemCategory.Controlled : IsRxOnly ? ItemCategory.Prescription : ItemCategory.OverTheCounter;
 
     /// <summary>The name printed on receipts, labels and the register.</summary>
     public string DisplayName => string.IsNullOrWhiteSpace(NameEn) ? NameAr : NameEn;

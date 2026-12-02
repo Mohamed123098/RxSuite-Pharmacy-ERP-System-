@@ -1,0 +1,235 @@
+using RxSuite.Domain.Clinical;
+using RxSuite.Domain.Common;
+
+namespace RxSuite.Domain.Customers;
+
+// BRD 8.11 messages to customers:
+//   CRM-05 / AC-CRM-1  refill reminders worked out from the quantity and the dose (days of supply)
+//   CRM-07 / BR-CRM-1  segments and campaigns, sent only to customers with marketing consent
+// Both go through one queue of outgoing WhatsApp/SMS messages, sent by a background job.
+
+#region Refill reminders (CRM-05, AC-CRM-1)
+
+public enum RefillReminderStatus : byte { Scheduled = 1, Sent = 2, Skipped = 3, Cancelled = 4 }
+
+/// <summary>
+/// AGGREGATE ROOT. "This medicine runs out on day X": the reminder is due a few days before
+/// (AC-CRM-1: 30 days' supply on 1 March, reminded on 26 March with 5 days' notice).
+/// </summary>
+public sealed class RefillReminder : TenantEntity<long>
+{
+    public int PatientId { get; private set; }
+    public int ItemId { get; private set; }
+    public int BranchId { get; private set; }
+    public long? SaleId { get; private set; }
+    public DateOnly DispensedOn { get; private set; }
+    public int DaysOfSupply { get; private set; }
+    public DateOnly RunsOutOn { get; private set; }
+    public DateOnly DueOn { get; private set; }
+    public RefillReminderStatus Status { get; private set; }
+    public long? MessageId { get; private set; }
+    public string? Note { get; private set; }
+
+    private RefillReminder() { }
+
+    public static RefillReminder Schedule(int tenantId, int patientId, int itemId, int branchId, long? saleId, DateOnly dispensedOn,
+        int daysOfSupply, int leadDays)
+    {
+        if (daysOfSupply <= 0) throw new DomainException("The days of supply must be at least 1.");
+        if (leadDays < 0) throw new DomainException("The reminder notice cannot be negative.");
+
+        var runsOut = dispensedOn.AddDays(daysOfSupply);
+        var due = runsOut.AddDays(-leadDays);
+        return new RefillReminder
+        {
+            TenantId = tenantId, PatientId = patientId, ItemId = itemId, BranchId = branchId, SaleId = saleId,
+            DispensedOn = dispensedOn, DaysOfSupply = daysOfSupply, RunsOutOn = runsOut,
+            DueOn = due < dispensedOn ? dispensedOn : due, Status = RefillReminderStatus.Scheduled
+        };
+    }
+
+    /// <summary>
+    /// Days of supply from the prescription's dose: units given / (units per dose x doses a day).
+    /// Unknown when the dose was not written.
+    /// </summary>
+    public static int? DaysOfSupplyFor(int baseUnits, decimal? doseUnits, int? frequencyPerDay) =>
+        doseUnits is > 0 && frequencyPerDay is > 0 && baseUnits > 0
+            ? Math.Max(1, (int)Math.Floor(baseUnits / (doseUnits.Value * frequencyPerDay.Value)))
+            : null;
+
+    public bool IsDue(DateOnly today) => Status == RefillReminderStatus.Scheduled && DueOn <= today;
+
+    /// <summary>The customer came back before the reminder: the newer supply has its own reminder.</summary>
+    public void Cancel(string reason)
+    {
+        if (Status != RefillReminderStatus.Scheduled) return;
+        Status = RefillReminderStatus.Cancelled;
+        Note = reason;
+    }
+
+    public void MarkSent(long messageId)
+    {
+        if (Status != RefillReminderStatus.Scheduled) throw new DomainException("Only a scheduled reminder can be sent.");
+        Status = RefillReminderStatus.Sent;
+        MessageId = messageId;
+    }
+
+    /// <summary>Due, but not sent: no consent, no mobile, or the customer was anonymised. The reason is kept.</summary>
+    public void Skip(string reason)
+    {
+        if (Status != RefillReminderStatus.Scheduled) return;
+        Status = RefillReminderStatus.Skipped;
+        Note = reason;
+    }
+}
+
+#endregion
+
+#region Outgoing messages
+
+public enum MessageChannel : byte { WhatsApp = 1, Sms = 2 }
+public enum MessagePurpose : byte { RefillReminder = 1, Campaign = 2 }
+public enum MessageStatus : byte { Queued = 1, Sent = 2, Failed = 3, Cancelled = 4 }
+
+/// <summary>AGGREGATE ROOT. One WhatsApp or SMS message to a customer, waiting in the queue or sent.</summary>
+public sealed class OutboundMessage : TenantEntity<long>
+{
+    public int PatientId { get; private set; }
+    public MessageChannel Channel { get; private set; }
+    public string Mobile { get; private set; } = string.Empty;
+    public string Body { get; private set; } = string.Empty;
+    public MessagePurpose Purpose { get; private set; }
+
+    /// <summary>The reminder or campaign the message belongs to.</summary>
+    public long ReferenceId { get; private set; }
+    public MessageStatus Status { get; private set; }
+    public int Attempts { get; private set; }
+    public string? LastError { get; private set; }
+    public string? ProviderMessageId { get; private set; }
+    public DateTime CreatedAtUtc { get; private set; }
+    public DateTime? SentAtUtc { get; private set; }
+
+    private OutboundMessage() { }
+
+    public static OutboundMessage Queue(int tenantId, int patientId, MessageChannel channel, string mobile, string body,
+        MessagePurpose purpose, long referenceId, DateTime nowUtc)
+    {
+        if (string.IsNullOrWhiteSpace(mobile)) throw new DomainException("The customer has no mobile number.");
+        if (string.IsNullOrWhiteSpace(body)) throw new DomainException("The message is empty.");
+        if (body.Length > 1000) throw new DomainException("A message can have at most 1,000 characters.");
+
+        return new OutboundMessage
+        {
+            TenantId = tenantId, PatientId = patientId, Channel = channel, Mobile = mobile, Body = body.Trim(),
+            Purpose = purpose, ReferenceId = referenceId, Status = MessageStatus.Queued, CreatedAtUtc = nowUtc
+        };
+    }
+
+    public void MarkSent(string? providerMessageId, DateTime nowUtc)
+    {
+        Attempts++;
+        Status = MessageStatus.Sent;
+        ProviderMessageId = providerMessageId;
+        SentAtUtc = nowUtc;
+        LastError = null;
+    }
+
+    /// <summary>A failed attempt stays queued for a retry until the attempts run out.</summary>
+    public void MarkFailed(string error, int maxAttempts)
+    {
+        Attempts++;
+        LastError = error;
+        if (Attempts >= maxAttempts) Status = MessageStatus.Failed;
+    }
+
+    public void Cancel()
+    {
+        if (Status == MessageStatus.Queued) Status = MessageStatus.Cancelled;
+    }
+}
+
+/// <summary>Fills the placeholders of a message template: {name}, {item}, {date}, {link}.</summary>
+public static class MessageTemplate
+{
+    public static string Fill(string template, IReadOnlyDictionary<string, string> values) =>
+        values.Aggregate(template, (text, pair) => text.Replace("{" + pair.Key + "}", pair.Value, StringComparison.OrdinalIgnoreCase));
+}
+
+#endregion
+
+#region Segments and campaigns (CRM-07, BR-CRM-1)
+
+/// <summary>
+/// Who a campaign is for, e.g. "diabetic patients" (ConditionCode = DIABETES) or "inactive 60 days"
+/// (InactiveDays = 60). Empty criteria mean every customer.
+/// </summary>
+public sealed record SegmentCriteria(string? ConditionCode = null, int? InactiveDays = null, int? BranchId = null, string? TierName = null);
+
+/// <summary>A customer matched by a segment, with what the campaign needs to decide whether to message them.</summary>
+public sealed record AudienceMember(int PatientId, string FullName, string? Mobile, bool HasMarketingConsent);
+
+public enum CampaignStatus : byte { Draft = 1, Sent = 2 }
+
+/// <summary>AGGREGATE ROOT. A message to a segment, by SMS or WhatsApp.</summary>
+public sealed class Campaign : TenantEntity<int>
+{
+    public string Name { get; private set; } = string.Empty;
+    public MessageChannel Channel { get; private set; }
+    public string Body { get; private set; } = string.Empty;
+    public string? ConditionCode { get; private set; }
+    public int? InactiveDays { get; private set; }
+    public int? BranchId { get; private set; }
+    public string? TierName { get; private set; }
+    public CampaignStatus Status { get; private set; }
+    public int MatchedCount { get; private set; }
+    public int RecipientCount { get; private set; }
+    public int CreatedBy { get; private set; }
+    public DateTime CreatedAtUtc { get; private set; }
+    public DateTime? SentAtUtc { get; private set; }
+
+    public SegmentCriteria Criteria => new(ConditionCode, InactiveDays, BranchId, TierName);
+
+    private Campaign() { }
+
+    public static Campaign Draft(int tenantId, string name, MessageChannel channel, string body, SegmentCriteria criteria,
+        int createdBy, DateTime nowUtc)
+    {
+        if (string.IsNullOrWhiteSpace(name)) throw new DomainException("The campaign needs a name.");
+        if (!Enum.IsDefined(channel)) throw new DomainException("The channel is not valid.");
+        if (string.IsNullOrWhiteSpace(body) || body.Length > 1000) throw new DomainException("The message needs 1 to 1,000 characters.");
+        if (criteria.InactiveDays is <= 0) throw new DomainException("Inactive days must be above zero.");
+
+        return new Campaign
+        {
+            TenantId = tenantId, Name = name.Trim(), Channel = channel, Body = body.Trim(),
+            ConditionCode = criteria.ConditionCode?.Trim().ToUpperInvariant() is { Length: > 0 } code ? code : null,
+            InactiveDays = criteria.InactiveDays, BranchId = criteria.BranchId,
+            TierName = string.IsNullOrWhiteSpace(criteria.TierName) ? null : criteria.TierName.Trim(),
+            Status = CampaignStatus.Draft, CreatedBy = createdBy, CreatedAtUtc = nowUtc
+        };
+    }
+
+    /// <summary>
+    /// BR-CRM-1: messages only for customers with marketing consent and a mobile. Returns the messages
+    /// to queue; the campaign keeps how many matched and how many were reached.
+    /// </summary>
+    public IReadOnlyList<OutboundMessage> Send(IEnumerable<AudienceMember> audience, DateTime nowUtc)
+    {
+        if (Status != CampaignStatus.Draft) throw new DomainException("This campaign was already sent.");
+
+        var matched = audience.ToList();
+        var messages = matched
+            .Where(m => m.HasMarketingConsent && !string.IsNullOrWhiteSpace(m.Mobile))
+            .Select(m => OutboundMessage.Queue(TenantId, m.PatientId, Channel, m.Mobile!,
+                MessageTemplate.Fill(Body, new Dictionary<string, string> { ["name"] = m.FullName }), MessagePurpose.Campaign, Id, nowUtc))
+            .ToList();
+
+        MatchedCount = matched.Count;
+        RecipientCount = messages.Count;
+        Status = CampaignStatus.Sent;
+        SentAtUtc = nowUtc;
+        return messages;
+    }
+}
+
+#endregion

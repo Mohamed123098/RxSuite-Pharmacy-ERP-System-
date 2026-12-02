@@ -20,6 +20,8 @@ using RxSuite.Domain.Sales;
 using RxSuite.Domain.Tax;
 using RxSuite.Domain.Transfers;
 using RxSuite.Domain.Insurance;
+using RxSuite.Application.Features.Customers;
+using RxSuite.Domain.Customers;
 
 namespace RxSuite.Application.Abstractions;
 
@@ -387,6 +389,94 @@ public interface IClaimRepository
 
     /// <summary>INS-09: outstanding claimed amounts per insurer by age since submission.</summary>
     Task<IReadOnlyList<AgeingLine>> GetAgeingAsync(DateOnly today, CancellationToken ct);
+}
+
+#endregion
+
+#region Customers and loyalty (BRD 8.11)
+
+/// <summary>The customer side of a patient record (CRM-01/02/03/06/08). The record itself is loaded by IPatientRepository.</summary>
+public interface ICustomerRepository
+{
+    /// <summary>The customer who already has this mobile, if any (mobiles are unique, CRM-01).</summary>
+    Task<int?> GetIdByMobileAsync(string mobile, CancellationToken ct);
+    Task UpdateProfileAsync(Patient patient, CancellationToken ct);
+    Task AddConsentAsync(int patientId, PatientConsent consent, CancellationToken ct);
+    Task SaveConditionsAsync(int patientId, IReadOnlyList<PatientCondition> conditions, CancellationToken ct);
+    Task SetCreditLimitAsync(int patientId, decimal? limit, CancellationToken ct);
+
+    /// <summary>US-CRM-1: by mobile (any part), name or national ID; anonymised customers are not listed.</summary>
+    Task<IReadOnlyList<CustomerSummaryDto>> FindAsync(string term, CancellationToken ct);
+    Task<IReadOnlyList<PurchaseHistoryLine>> GetPurchaseHistoryAsync(int patientId, DateOnly? from, DateOnly? to, CancellationToken ct);
+    Task<IReadOnlyList<PatientConsent>> GetConsentHistoryAsync(int patientId, CancellationToken ct);
+
+    /// <summary>CRM-08: insured sales of the customer still unclaimed or waiting for the insurer.</summary>
+    Task<bool> HasOpenInsuranceClaimsAsync(int patientId, CancellationToken ct);
+
+    /// <summary>CRM-08: keys of the customer's stored documents (insurance card images) that anonymisation deletes.</summary>
+    Task<IReadOnlyList<string>> GetDocumentKeysAsync(int patientId, CancellationToken ct);
+
+    /// <summary>BR-CRM-3: removes personal fields and health data everywhere; sales, prescriptions and the register stay.</summary>
+    Task AnonymiseAsync(Patient patient, IReadOnlyList<PatientConsent> withdrawn, CancellationToken ct);
+}
+
+public interface ILoyaltyRepository
+{
+    /// <summary>The tenant's programme, or a disabled one when the owner has not set it up.</summary>
+    Task<LoyaltyProgram> GetProgramAsync(CancellationToken ct);
+    Task SaveProgramAsync(LoyaltyProgram program, CancellationToken ct);
+
+    /// <summary>The open lots and the points earned since the date (for the tier).</summary>
+    Task<LoyaltyAccount> GetAccountAsync(int patientId, DateTime yearAgoUtc, CancellationToken ct);
+
+    /// <summary>Inserts the new entries and saves the lots they changed.</summary>
+    Task SaveAccountAsync(LoyaltyAccount account, DateTime nowUtc, CancellationToken ct);
+    Task<IReadOnlyList<LoyaltyEntryDto>> GetEntriesAsync(int patientId, CancellationToken ct);
+
+    /// <summary>The points a sale earned, and how many of them returns have not taken back yet.</summary>
+    Task<(int Earned, int NotYetReversed)> GetSalePointsAsync(long saleId, CancellationToken ct);
+
+    /// <summary>Nightly, every tenant: points past their expiry date are written off. Returns the points expired.</summary>
+    Task<int> ExpirePointsAsync(DateOnly today, DateTime nowUtc, CancellationToken ct);
+}
+
+public interface ICreditRepository
+{
+    Task<decimal> GetBalanceAsync(int patientId, CancellationToken ct);
+    Task AddEntryAsync(int patientId, int? branchId, CreditEntry entry, DateTime nowUtc, CancellationToken ct);
+
+    /// <summary>The balance before the start date and the lines of the period (Cairo dates), oldest first.</summary>
+    Task<(decimal Opening, IReadOnlyList<CreditStatementLine> Lines)> GetStatementAsync(int patientId, DateOnly from, DateOnly to,
+        CancellationToken ct);
+    Task<IReadOnlyList<CreditBalanceLine>> GetBalancesAsync(CancellationToken ct);
+}
+
+public interface IMessagingRepository
+{
+    Task AddRemindersAsync(IReadOnlyList<RefillReminder> reminders, CancellationToken ct);
+    Task UpdateRemindersAsync(IEnumerable<RefillReminder> reminders, CancellationToken ct);
+
+    /// <summary>Scheduled reminders of the customer for these items (a refill replaces them).</summary>
+    Task<IReadOnlyList<RefillReminder>> GetScheduledRemindersAsync(int patientId, IEnumerable<int> itemIds, CancellationToken ct);
+    Task<IReadOnlyList<RefillReminderDto>> GetRemindersAsync(DateOnly from, DateOnly to, RefillReminderStatus? status, CancellationToken ct);
+
+    /// <summary>The job, every tenant: scheduled reminders due by today.</summary>
+    Task<IReadOnlyList<DueReminder>> GetDueRemindersAsync(DateOnly today, int max, CancellationToken ct);
+
+    /// <summary>Queues the messages and gives each its Id.</summary>
+    Task AddMessagesAsync(IReadOnlyList<OutboundMessage> messages, CancellationToken ct);
+
+    /// <summary>The job, every tenant: the oldest queued messages.</summary>
+    Task<IReadOnlyList<OutboundMessage>> GetQueuedMessagesAsync(int max, CancellationToken ct);
+    Task UpdateMessageAsync(OutboundMessage message, CancellationToken ct);
+
+    Task<int> AddCampaignAsync(Campaign campaign, CancellationToken ct);
+    Task<Campaign?> GetCampaignAsync(int campaignId, CancellationToken ct);
+    Task UpdateCampaignAsync(Campaign campaign, CancellationToken ct);
+    Task<IReadOnlyList<CampaignDto>> GetCampaignsAsync(CancellationToken ct);
+
+    /// <summary>CRM-07: the customers a segment matches (never anonymised ones), with their marketing consent.</summary>
+    Task<IReadOnlyList<AudienceMember>> GetAudienceAsync(SegmentCriteria criteria, DateTime nowUtc, CancellationToken ct);
 }
 
 #endregion

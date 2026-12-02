@@ -56,9 +56,7 @@ internal sealed partial class EncryptedFilePrescriptionImageStore(PrescriptionIm
 
     public async Task<byte[]> ReadAsync(int tenantId, string storageKey, CancellationToken cancellationToken)
     {
-        // Only keys this store produced, for this tenant: no path tricks such as "../".
-        if (!StorageKeyPattern().IsMatch(storageKey) || !storageKey.StartsWith($"{tenantId.ToString(CultureInfo.InvariantCulture)}/", StringComparison.Ordinal))
-            throw new InvalidOperationException("The image key does not belong to this tenant.");
+        EnsureTenantKey(tenantId, storageKey);
 
         var file = await File.ReadAllBytesAsync(FullPath(storageKey), cancellationToken);
         if (file.Length < NonceSize + TagSize) throw new CryptographicException("The image file is damaged.");
@@ -70,7 +68,21 @@ internal sealed partial class EncryptedFilePrescriptionImageStore(PrescriptionIm
         return plain;
     }
 
+    public Task DeleteAsync(int tenantId, string storageKey, CancellationToken cancellationToken)
+    {
+        EnsureTenantKey(tenantId, storageKey);
+        File.Delete(FullPath(storageKey));   // no error when the file is already gone
+        return Task.CompletedTask;
+    }
+
     #region Helpers
+
+    /// <summary>Only keys this store produced, for this tenant: no path tricks such as "../".</summary>
+    private static void EnsureTenantKey(int tenantId, string storageKey)
+    {
+        if (!StorageKeyPattern().IsMatch(storageKey) || !storageKey.StartsWith($"{tenantId.ToString(CultureInfo.InvariantCulture)}/", StringComparison.Ordinal))
+            throw new InvalidOperationException("The document key does not belong to this tenant.");
+    }
 
     private byte[] Key()
     {

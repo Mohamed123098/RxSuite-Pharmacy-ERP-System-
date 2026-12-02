@@ -75,16 +75,17 @@ END
 GO
 -- #endregion
 
--- #region usp_Patient_Insert : a patient with their allergies; returns the Id
+-- #region usp_Patient_Insert : a patient (customer, BRD 8.11) with their allergies; returns the Id
 /* @AllergiesJson: [{ "AllergenCode", "Note" }] */
 CREATE OR ALTER PROCEDURE dbo.usp_Patient_Insert
     @TenantId INT, @FullName NVARCHAR(150), @NationalId NVARCHAR(14) = NULL, @Mobile NVARCHAR(20) = NULL,
-    @BirthDate DATE = NULL, @AllergiesJson NVARCHAR(MAX)
+    @BirthDate DATE = NULL, @Gender TINYINT = 0, @Address NVARCHAR(300) = NULL, @Notes NVARCHAR(500) = NULL,
+    @AllergiesJson NVARCHAR(MAX)
 AS
 BEGIN
     SET NOCOUNT ON;
-    INSERT INTO dbo.Patients (TenantId, FullName, NationalId, Mobile, BirthDate)
-    VALUES (@TenantId, @FullName, @NationalId, @Mobile, @BirthDate);
+    INSERT INTO dbo.Patients (TenantId, FullName, NationalId, Mobile, BirthDate, Gender, Address, Notes)
+    VALUES (@TenantId, @FullName, @NationalId, @Mobile, @BirthDate, @Gender, @Address, @Notes);
 
     DECLARE @PatientId INT = CAST(SCOPE_IDENTITY() AS INT);
 
@@ -109,13 +110,13 @@ END
 GO
 -- #endregion
 
--- #region usp_Patient_GetById : result sets 1 the patient, 2 the allergies
+-- #region usp_Patient_GetById : result sets 1 the patient, 2 allergies, 3 conditions, 4 the latest consent per type
 CREATE OR ALTER PROCEDURE dbo.usp_Patient_GetById
     @TenantId INT, @PatientId INT
 AS
 BEGIN
     SET NOCOUNT ON;
-    SELECT Id, TenantId, FullName, NationalId, Mobile, BirthDate
+    SELECT Id, TenantId, FullName, NationalId, Mobile, BirthDate, Gender, Address, Notes, CreditLimit, IsAnonymised, AnonymisedAtUtc
     FROM dbo.Patients
     WHERE Id = @PatientId AND TenantId = @TenantId;
 
@@ -123,6 +124,17 @@ BEGIN
     FROM dbo.PatientAllergies
     WHERE PatientId = @PatientId AND TenantId = @TenantId
     ORDER BY AllergenCode;
+
+    SELECT ConditionCode, Note
+    FROM dbo.PatientConditions
+    WHERE PatientId = @PatientId AND TenantId = @TenantId
+    ORDER BY ConditionCode;
+
+    SELECT c.Type, c.Granted, c.Channel, c.RecordedAtUtc, c.RecordedBy
+    FROM dbo.PatientConsents c
+    WHERE c.TenantId = @TenantId AND c.PatientId = @PatientId
+      AND c.Id = (SELECT MAX(x.Id) FROM dbo.PatientConsents x
+                  WHERE x.TenantId = @TenantId AND x.PatientId = @PatientId AND x.Type = c.Type);
 END
 GO
 -- #endregion
@@ -150,7 +162,7 @@ BEGIN
     SET NOCOUNT ON;
     SELECT TOP (50) Id, FullName, NationalId, Mobile, BirthDate
     FROM dbo.Patients
-    WHERE TenantId = @TenantId
+    WHERE TenantId = @TenantId AND IsAnonymised = 0
       AND (FullName LIKE N'%' + @Term + N'%' OR Mobile LIKE @Term + N'%' OR NationalId = @Term)
     ORDER BY FullName;
 END

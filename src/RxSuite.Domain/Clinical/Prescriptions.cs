@@ -16,7 +16,7 @@ public sealed record PatientAllergy(string AllergenCode, string? Note);
 /// AGGREGATE ROOT. A patient of the tenant, shared by all its branches so the medication history
 /// follows them (RX-08). Owns the allergy list.
 /// </summary>
-public sealed class Patient : TenantEntity<int>
+public sealed partial class Patient : TenantEntity<int>
 {
     private readonly List<PatientAllergy> _allergies = [];
 
@@ -40,7 +40,7 @@ public sealed class Patient : TenantEntity<int>
 
         var patient = new Patient
         {
-            TenantId = tenantId, FullName = fullName.Trim(), NationalId = Clean(nationalId), Mobile = Clean(mobile),
+            TenantId = tenantId, FullName = fullName.Trim(), NationalId = Clean(nationalId), Mobile = NormaliseMobile(mobile),
             BirthDate = birthDate
         };
         foreach (var allergy in allergies) patient.AddAllergy(allergy.AllergenCode, allergy.Note);

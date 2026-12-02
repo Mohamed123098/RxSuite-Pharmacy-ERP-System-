@@ -1,3 +1,4 @@
+using RxSuite.Domain.Customers;
 namespace RxSuite.Domain.Rules;
 
 /// <summary>
@@ -16,6 +17,7 @@ public sealed class BusinessRules
     public PosRules Pos { get; init; } = new();
     public ClinicalRules Clinical { get; init; } = new();
     public ControlledRules Controlled { get; init; } = new();
+    public CustomerRules Customers { get; init; } = new();
 }
 
 #region Subscription (BRD 8.1)
@@ -124,6 +126,32 @@ public sealed class ControlledRules
 
     /// <summary>CTL-08: the period the per-patient limit is counted over.</summary>
     public int PatientLimitWindowDays { get; init; } = 30;
+}
+
+#endregion
+
+#region Customers and loyalty (BRD 8.11)
+
+public sealed class CustomerRules
+{
+    /// <summary>AC-CRM-1: the refill reminder goes this many days before the medicine runs out.</summary>
+    public int RefillReminderLeadDays { get; init; } = 5;
+
+    /// <summary>The refill reminder text: {name}, {item}, {date} (the day it runs out) and {link}.</summary>
+    public string RefillReminderTemplate { get; init; } =
+        "{name}، دواء {item} هيخلص يوم {date}. تقدر تطلبه تاني من هنا: {link}";
+
+    /// <summary>CRM-05: the reorder link; {0} is the reminder number. The page itself comes with online orders (8.12).</summary>
+    public string ReorderLinkTemplate { get; init; } = "https://shop.rxsuite.app/reorder/{0}";
+
+    public MessageChannel ReminderChannel { get; init; } = MessageChannel.WhatsApp;
+
+    /// <summary>Messages leave only between these Cairo hours, so nobody is woken up.</summary>
+    public int SendFromHour { get; init; } = 9;
+    public int SendUntilHour { get; init; } = 21;
+
+    /// <summary>A message is given up after this many failed attempts.</summary>
+    public int MessageMaxAttempts { get; init; } = 5;
 }
 
 #endregion

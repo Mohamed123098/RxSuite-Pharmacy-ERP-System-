@@ -75,7 +75,7 @@ internal sealed class PatientRepository(IDbSession session, ICurrentUser current
     {
         var id = await ExecuteScalarAsync<int>("dbo.usp_Patient_Insert", Scoped(new
         {
-            p.FullName, p.NationalId, p.Mobile, p.BirthDate,
+            p.FullName, p.NationalId, p.Mobile, p.BirthDate, Gender = (byte)p.Gender, p.Address, p.Notes,
             AllergiesJson = Json(p.Allergies.Select(a => new { a.AllergenCode, a.Note }))
         }), ct);
 
@@ -91,13 +91,17 @@ internal sealed class PatientRepository(IDbSession session, ICurrentUser current
 
     #region Queries
 
-    /// <summary>Result sets: 1 the patient, 2 the allergies.</summary>
+    /// <summary>Result sets: 1 the patient, 2 allergies, 3 conditions, 4 the latest consent per type.</summary>
     public Task<Patient?> GetByIdAsync(int patientId, CancellationToken ct) =>
         QueryMultipleAsync("dbo.usp_Patient_GetById", Scoped(new { PatientId = patientId }), async grid =>
         {
             var patient = await grid.ReadSingleOrDefaultAsync<Patient>();
             var allergies = await grid.ReadAsync<PatientAllergy>();
+            var conditions = await grid.ReadAsync<ConditionRow>();
+            var consents = await grid.ReadAsync<ConsentRow>();
             patient?.LoadAllergies(allergies);
+            patient?.LoadConditions(conditions.Select(c => new PatientCondition(c.ConditionCode, c.Note)));
+            patient?.LoadConsents(consents.Select(c => c.ToConsent()));
             return patient;
         }, ct);
 
@@ -117,6 +121,28 @@ internal sealed class PatientRepository(IDbSession session, ICurrentUser current
 
     #endregion
 }
+
+#region Customer rows
+
+/// <summary>Rows for records that are positional in the domain; Dapper fills these, the code converts.</summary>
+internal sealed class ConditionRow
+{
+    public string ConditionCode { get; set; } = string.Empty;
+    public string? Note { get; set; }
+}
+
+internal sealed class ConsentRow
+{
+    public byte Type { get; set; }
+    public bool Granted { get; set; }
+    public byte Channel { get; set; }
+    public DateTime RecordedAtUtc { get; set; }
+    public int RecordedBy { get; set; }
+
+    public PatientConsent ToConsent() => new((ConsentType)Type, Granted, (ConsentChannel)Channel, RecordedAtUtc, RecordedBy);
+}
+
+#endregion
 
 /// <summary>REPOSITORY for the prescriber directory.</summary>
 internal sealed class PrescriberRepository(IDbSession session, ICurrentUser currentUser)

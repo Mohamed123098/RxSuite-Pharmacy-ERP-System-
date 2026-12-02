@@ -60,3 +60,13 @@ internal sealed class UnconfiguredInsuranceEligibilityGateway : IInsuranceEligib
 }
 
 #endregion
+
+/// <summary>
+/// ADAPTER used until a WhatsApp Business or SMS provider is connected (CRM-05, CRM-07). It answers
+/// "not configured", so messages wait in the queue and leave as soon as a real adapter replaces it.
+/// </summary>
+internal sealed class UnconfiguredMessageGateway : IMessageGateway
+{
+    public Task<MessageSendResult> SendAsync(RxSuite.Domain.Customers.MessageChannel channel, string mobile, string body, CancellationToken ct) =>
+        Task.FromResult(new MessageSendResult(MessageOutcome.NotConfigured));
+}

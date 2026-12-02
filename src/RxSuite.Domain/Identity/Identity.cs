@@ -40,6 +40,14 @@ public static class Permissions
     public const string InsuranceManage = "insurance.manage";    // INS-01: insurers, plans, formularies
     public const string InsuranceCards = "insurance.cards";      // INS-02/04: cards and pre-approvals at the counter
     public const string InsuranceClaims = "insurance.claims";    // INS-07/08/09: claims, payments, reports
+    public const string CustomersView = "customers.view";        // US-CRM-1, CRM-03: find a customer, points, history
+    public const string CustomersManage = "customers.manage";    // CRM-01/02: profile and consents
+    public const string CustomersHealth = "customers.health";    // BR-CRM-2: allergies, conditions, refill reminders
+    public const string LoyaltyManage = "loyalty.manage";        // CRM-04: programme settings, point adjustments
+    public const string CreditManage = "credit.manage";          // CRM-06: limits and adjustments
+    public const string CreditCollect = "credit.collect";        // CRM-06: take a payment towards a balance
+    public const string CampaignsManage = "campaigns.manage";    // CRM-07: segments and campaigns
+    public const string PrivacyRequests = "privacy.requests";    // CRM-08: export or anonymise a customer
 }
 
 #endregion

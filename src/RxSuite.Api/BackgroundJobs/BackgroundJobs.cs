@@ -1,4 +1,5 @@
 using RxSuite.Application.Abstractions;
+using RxSuite.Application.Features.Customers;
 using RxSuite.Application.Features.Inventory;
 using RxSuite.Application.Features.Platform;
 using RxSuite.Application.Features.Tax;
@@ -48,7 +49,8 @@ internal abstract class PeriodicJob(IServiceScopeFactory scopes, ILogger logger,
 /// <summary>
 /// Once a day (checked hourly, so a restart never skips a day):
 /// - subscriptions: trial or paid period over -> Grace, grace over -> ReadOnly (BR-SUB-4);
-/// - stock: expired batches go to quarantine (INV-08, AC-INV-1).
+/// - stock: expired batches go to quarantine (INV-08, AC-INV-1);
+/// - loyalty: points past their expiry date are written off (CRM-04).
 /// </summary>
 internal sealed class NightlyJobsService(IServiceScopeFactory scopes, ILogger<NightlyJobsService> logger, IClock clock)
     : PeriodicJob(scopes, logger, TimeSpan.FromHours(1))
@@ -61,9 +63,10 @@ internal sealed class NightlyJobsService(IServiceScopeFactory scopes, ILogger<Ni
 
         var tenants = await dispatcher.SendAsync(new RefreshSubscriptionStatusesCommand(), ct);
         var batches = await dispatcher.SendAsync(new QuarantineExpiredBatchesCommand(), ct);
+        var points = await dispatcher.SendAsync(new ExpireLoyaltyPointsCommand(), ct);
 
-        logger.LogInformation("Nightly jobs: {Tenants} tenant status change(s), {Batches} batch(es) quarantined",
-            tenants.IsSuccess ? tenants.Value : 0, batches.IsSuccess ? batches.Value : 0);
+        logger.LogInformation("Nightly jobs: {Tenants} tenant status change(s), {Batches} batch(es) quarantined, {Points} point(s) expired",
+            tenants.IsSuccess ? tenants.Value : 0, batches.IsSuccess ? batches.Value : 0, points.IsSuccess ? points.Value : 0);
         _lastRun = clock.Today;
     }
 }
@@ -78,6 +81,24 @@ internal sealed class EtaSubmissionService(IServiceScopeFactory scopes, ILogger<
 {
     protected override Task RunAsync(IDispatcher dispatcher, CancellationToken ct) =>
         dispatcher.SendAsync(new SubmitQueuedEtaDocumentsCommand(), ct);
+}
+
+#endregion
+
+#region Customer messages
+
+/// <summary>
+/// Every minute: due refill reminders become messages (CRM-05, AC-CRM-1), and queued messages are
+/// sent within the allowed Cairo hours. Without a provider the messages wait in the queue.
+/// </summary>
+internal sealed class CustomerMessagingService(IServiceScopeFactory scopes, ILogger<CustomerMessagingService> logger)
+    : PeriodicJob(scopes, logger, TimeSpan.FromMinutes(1))
+{
+    protected override async Task RunAsync(IDispatcher dispatcher, CancellationToken ct)
+    {
+        await dispatcher.SendAsync(new QueueDueRefillRemindersCommand(), ct);
+        await dispatcher.SendAsync(new SendQueuedMessagesCommand(), ct);
+    }
 }
 
 #endregion

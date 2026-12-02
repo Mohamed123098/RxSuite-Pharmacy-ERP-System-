@@ -399,7 +399,8 @@ CREATE TABLE dbo.Sales
     Total                  DECIMAL(18,2)    NOT NULL,
     VatTotal               DECIMAL(18,2)    NOT NULL,
     ChangeGiven            DECIMAL(18,2)    NOT NULL,
-    SoldAtUtc              DATETIME2(0)     NOT NULL
+    SoldAtUtc              DATETIME2(0)     NOT NULL,
+    PatientId              INT              NULL CONSTRAINT FK_Sales_Patients REFERENCES dbo.Patients (Id)  -- CRM-03
 );
 -- BR-POS-5: the same offline sale can never be stored twice.
 CREATE UNIQUE INDEX UQ_Sales_OfflineId ON dbo.Sales (TenantId, OfflineId) WHERE OfflineId IS NOT NULL;
@@ -443,7 +444,7 @@ CREATE TABLE dbo.SalePayments
     Id        BIGINT IDENTITY(1,1) NOT NULL CONSTRAINT PK_SalePayments PRIMARY KEY,
     SaleId    BIGINT        NOT NULL CONSTRAINT FK_SalePayments_Sales REFERENCES dbo.Sales (Id),
     TenantId  INT           NOT NULL,
-    Method    TINYINT       NOT NULL,  -- 1 Cash, 2 Card, 3 MobileWallet, 4 Fawry, 5 InstaPay, 6 InsuranceCredit (INS-05)
+    Method    TINYINT       NOT NULL,  -- 1 Cash, 2 Card, 3 MobileWallet, 4 Fawry, 5 InstaPay, 6 InsuranceCredit, 7 LoyaltyPoints, 8 CustomerCredit
     Amount    DECIMAL(18,2) NOT NULL,
     Reference NVARCHAR(100) NULL
 );
@@ -506,8 +507,17 @@ CREATE TABLE dbo.Patients
     NationalId   NVARCHAR(14)  NULL,
     Mobile       NVARCHAR(20)  NULL,
     BirthDate    DATE          NULL,
-    CreatedAtUtc DATETIME2(0)  NOT NULL CONSTRAINT DF_Patients_CreatedAtUtc DEFAULT (SYSUTCDATETIME())
+    Gender       TINYINT       NOT NULL CONSTRAINT DF_Patients_Gender DEFAULT (0),  -- 0 Unspecified, 1 Male, 2 Female (CRM-01)
+    Address      NVARCHAR(300) NULL,
+    Notes        NVARCHAR(500) NULL,
+    CreditLimit  DECIMAL(18,2) NULL,  -- CRM-06: NULL means no credit account
+    IsAnonymised BIT           NOT NULL CONSTRAINT DF_Patients_IsAnonymised DEFAULT (0),  -- CRM-08, BR-CRM-3
+    AnonymisedAtUtc DATETIME2(0) NULL,
+    CreatedAtUtc DATETIME2(0)  NOT NULL CONSTRAINT DF_Patients_CreatedAtUtc DEFAULT (SYSUTCDATETIME()),
+    CONSTRAINT CK_Patients_CreditLimit CHECK (CreditLimit IS NULL OR CreditLimit >= 0)
 );
+-- CRM-01: one customer per mobile in a tenant.
+CREATE UNIQUE INDEX UX_Patients_Mobile ON dbo.Patients (TenantId, Mobile) WHERE Mobile IS NOT NULL;
 CREATE INDEX IX_Patients_Name ON dbo.Patients (TenantId, FullName);
 CREATE UNIQUE INDEX UQ_Patients_NationalId ON dbo.Patients (TenantId, NationalId) WHERE NationalId IS NOT NULL;
 
@@ -922,5 +932,167 @@ CREATE TABLE dbo.InsurerPayments
     ReceivedOn    DATE          NOT NULL,
     RecordedBy    INT           NOT NULL CONSTRAINT FK_InsurerPayments_Users REFERENCES dbo.Users (Id),
     RecordedAtUtc DATETIME2(0)  NOT NULL
+);
+-- #endregion
+
+-- #region Customers and loyalty (BRD 8.11)
+CREATE INDEX IX_Sales_Patient ON dbo.Sales (TenantId, PatientId, SoldAtUtc) WHERE PatientId IS NOT NULL;
+
+-- CRM-01: long-term conditions (health data, BR-CRM-2).
+CREATE TABLE dbo.PatientConditions
+(
+    PatientId     INT           NOT NULL CONSTRAINT FK_PatientConditions_Patients REFERENCES dbo.Patients (Id),
+    TenantId      INT           NOT NULL,
+    ConditionCode NVARCHAR(50)  NOT NULL,
+    Note          NVARCHAR(200) NULL,
+    CONSTRAINT PK_PatientConditions PRIMARY KEY (PatientId, ConditionCode)
+);
+CREATE INDEX IX_PatientConditions_Code ON dbo.PatientConditions (TenantId, ConditionCode);
+
+-- CRM-02: every consent decision, never updated; the latest per type applies.
+CREATE TABLE dbo.PatientConsents
+(
+    Id            BIGINT IDENTITY(1,1) NOT NULL CONSTRAINT PK_PatientConsents PRIMARY KEY,
+    TenantId      INT          NOT NULL,
+    PatientId     INT          NOT NULL CONSTRAINT FK_PatientConsents_Patients REFERENCES dbo.Patients (Id),
+    Type          TINYINT      NOT NULL,  -- 1 DataProcessing, 2 Marketing, 3 RefillReminders
+    Granted       BIT          NOT NULL,
+    Channel       TINYINT      NOT NULL,  -- 1 InPerson, 2 Phone, 3 WhatsApp, 4 Sms, 5 App
+    RecordedAtUtc DATETIME2(0) NOT NULL,
+    RecordedBy    INT          NOT NULL CONSTRAINT FK_PatientConsents_Users REFERENCES dbo.Users (Id)
+);
+CREATE INDEX IX_PatientConsents_Patient ON dbo.PatientConsents (TenantId, PatientId, Type, Id);
+
+-- CRM-04: the tenant's points programme, its tiers and the items that earn nothing.
+CREATE TABLE dbo.LoyaltyPrograms
+(
+    TenantId                 INT           NOT NULL CONSTRAINT PK_LoyaltyPrograms PRIMARY KEY
+                                           CONSTRAINT FK_LoyaltyPrograms_Tenants REFERENCES dbo.Tenants (Id),
+    IsEnabled                BIT           NOT NULL,
+    PointsPerEgp             DECIMAL(9,4)  NOT NULL,
+    PrescriptionMultiplier   DECIMAL(5,2)  NOT NULL,
+    OverTheCounterMultiplier DECIMAL(5,2)  NOT NULL,
+    ControlledMultiplier     DECIMAL(5,2)  NOT NULL,
+    PointValue               DECIMAL(9,4)  NOT NULL,  -- EGP per point
+    MinRedeemPoints          INT           NOT NULL,
+    ExpiryMonths             INT           NOT NULL   -- 0: points never expire
+);
+
+CREATE TABLE dbo.LoyaltyTiers
+(
+    TenantId         INT          NOT NULL CONSTRAINT FK_LoyaltyTiers_Programs REFERENCES dbo.LoyaltyPrograms (TenantId),
+    Name             NVARCHAR(50) NOT NULL,
+    MinPointsPerYear INT          NOT NULL,
+    EarnMultiplier   DECIMAL(5,2) NOT NULL,
+    CONSTRAINT PK_LoyaltyTiers PRIMARY KEY (TenantId, Name)
+);
+
+CREATE TABLE dbo.LoyaltyExcludedItems
+(
+    TenantId INT NOT NULL CONSTRAINT FK_LoyaltyExcludedItems_Programs REFERENCES dbo.LoyaltyPrograms (TenantId),
+    ItemId   INT NOT NULL CONSTRAINT FK_LoyaltyExcludedItems_Items REFERENCES dbo.Items (Id),
+    CONSTRAINT PK_LoyaltyExcludedItems PRIMARY KEY (TenantId, ItemId)
+);
+
+-- Key data "Loyalty transaction". A positive entry is a lot: RemainingPoints falls as points are used or expire.
+CREATE TABLE dbo.LoyaltyEntries
+(
+    Id              BIGINT IDENTITY(1,1) NOT NULL CONSTRAINT PK_LoyaltyEntries PRIMARY KEY,
+    TenantId        INT           NOT NULL,
+    PatientId       INT           NOT NULL CONSTRAINT FK_LoyaltyEntries_Patients REFERENCES dbo.Patients (Id),
+    Type            TINYINT       NOT NULL,  -- 1 Earn, 2 Redeem, 3 Expire, 4 ReturnReversal, 5 Adjustment
+    Points          INT           NOT NULL,
+    SaleId          BIGINT        NULL CONSTRAINT FK_LoyaltyEntries_Sales REFERENCES dbo.Sales (Id),
+    SaleReturnId    BIGINT        NULL,
+    ExpiresOn       DATE          NULL,
+    RemainingPoints INT           NULL,
+    Note            NVARCHAR(300) NULL,
+    CreatedAtUtc    DATETIME2(0)  NOT NULL,
+    CONSTRAINT CK_LoyaltyEntries_Remaining CHECK (RemainingPoints IS NULL OR RemainingPoints BETWEEN 0 AND Points)
+);
+CREATE INDEX IX_LoyaltyEntries_Patient ON dbo.LoyaltyEntries (TenantId, PatientId, Id);
+CREATE INDEX IX_LoyaltyEntries_OpenLots ON dbo.LoyaltyEntries (ExpiresOn) INCLUDE (RemainingPoints) WHERE RemainingPoints > 0;
+CREATE INDEX IX_LoyaltyEntries_Sale ON dbo.LoyaltyEntries (TenantId, SaleId) WHERE SaleId IS NOT NULL;
+
+-- CRM-06: the customer's statement. A positive amount raises what they owe.
+CREATE TABLE dbo.CreditEntries
+(
+    Id           BIGINT IDENTITY(1,1) NOT NULL CONSTRAINT PK_CreditEntries PRIMARY KEY,
+    TenantId     INT           NOT NULL,
+    PatientId    INT           NOT NULL CONSTRAINT FK_CreditEntries_Patients REFERENCES dbo.Patients (Id),
+    BranchId     INT           NULL CONSTRAINT FK_CreditEntries_Branches REFERENCES dbo.Branches (Id),
+    Type         TINYINT       NOT NULL,  -- 1 Charge, 2 Payment, 3 Refund, 4 Adjustment
+    Amount       DECIMAL(18,2) NOT NULL,
+    SaleId       BIGINT        NULL CONSTRAINT FK_CreditEntries_Sales REFERENCES dbo.Sales (Id),
+    SaleReturnId BIGINT        NULL,
+    Method       TINYINT       NULL,
+    Reference    NVARCHAR(100) NULL,
+    Note         NVARCHAR(300) NULL,
+    CreatedBy    INT           NOT NULL CONSTRAINT FK_CreditEntries_Users REFERENCES dbo.Users (Id),
+    CreatedAtUtc DATETIME2(0)  NOT NULL,
+    CONSTRAINT CK_CreditEntries_Amount CHECK (Amount <> 0)
+);
+CREATE INDEX IX_CreditEntries_Patient ON dbo.CreditEntries (TenantId, PatientId, CreatedAtUtc) INCLUDE (Amount);
+
+-- CRM-05 / AC-CRM-1.
+CREATE TABLE dbo.RefillReminders
+(
+    Id           BIGINT IDENTITY(1,1) NOT NULL CONSTRAINT PK_RefillReminders PRIMARY KEY,
+    TenantId     INT           NOT NULL,
+    PatientId    INT           NOT NULL CONSTRAINT FK_RefillReminders_Patients REFERENCES dbo.Patients (Id),
+    ItemId       INT           NOT NULL CONSTRAINT FK_RefillReminders_Items REFERENCES dbo.Items (Id),
+    BranchId     INT           NOT NULL CONSTRAINT FK_RefillReminders_Branches REFERENCES dbo.Branches (Id),
+    SaleId       BIGINT        NULL CONSTRAINT FK_RefillReminders_Sales REFERENCES dbo.Sales (Id),
+    DispensedOn  DATE          NOT NULL,
+    DaysOfSupply INT           NOT NULL,
+    RunsOutOn    DATE          NOT NULL,
+    DueOn        DATE          NOT NULL,
+    Status       TINYINT       NOT NULL,  -- 1 Scheduled, 2 Sent, 3 Skipped, 4 Cancelled
+    MessageId    BIGINT        NULL,
+    Note         NVARCHAR(200) NULL,
+    CONSTRAINT CK_RefillReminders_Days CHECK (DaysOfSupply > 0)
+);
+CREATE INDEX IX_RefillReminders_Due ON dbo.RefillReminders (Status, DueOn) WHERE Status = 1;
+CREATE INDEX IX_RefillReminders_Patient ON dbo.RefillReminders (TenantId, PatientId, ItemId, Status);
+
+-- The queue of WhatsApp / SMS messages (reminders and campaigns).
+CREATE TABLE dbo.OutboundMessages
+(
+    Id                BIGINT IDENTITY(1,1) NOT NULL CONSTRAINT PK_OutboundMessages PRIMARY KEY,
+    TenantId          INT            NOT NULL,
+    PatientId         INT            NOT NULL CONSTRAINT FK_OutboundMessages_Patients REFERENCES dbo.Patients (Id),
+    Channel           TINYINT        NOT NULL,  -- 1 WhatsApp, 2 Sms
+    Mobile            NVARCHAR(20)   NOT NULL,
+    Body              NVARCHAR(1000) NOT NULL,
+    Purpose           TINYINT        NOT NULL,  -- 1 RefillReminder, 2 Campaign
+    ReferenceId       BIGINT         NOT NULL,
+    Status            TINYINT        NOT NULL,  -- 1 Queued, 2 Sent, 3 Failed, 4 Cancelled
+    Attempts          INT            NOT NULL CONSTRAINT DF_OutboundMessages_Attempts DEFAULT (0),
+    LastError         NVARCHAR(300)  NULL,
+    ProviderMessageId NVARCHAR(100)  NULL,
+    CreatedAtUtc      DATETIME2(0)   NOT NULL,
+    SentAtUtc         DATETIME2(0)   NULL
+);
+CREATE INDEX IX_OutboundMessages_Queue ON dbo.OutboundMessages (Status, Id) WHERE Status = 1;
+CREATE INDEX IX_OutboundMessages_Reference ON dbo.OutboundMessages (TenantId, Purpose, ReferenceId);
+
+-- CRM-07.
+CREATE TABLE dbo.Campaigns
+(
+    Id             INT IDENTITY(1,1) NOT NULL CONSTRAINT PK_Campaigns PRIMARY KEY,
+    TenantId       INT            NOT NULL,
+    Name           NVARCHAR(150)  NOT NULL,
+    Channel        TINYINT        NOT NULL,
+    Body           NVARCHAR(1000) NOT NULL,
+    ConditionCode  NVARCHAR(50)   NULL,
+    InactiveDays   INT            NULL,
+    BranchId       INT            NULL,
+    TierName       NVARCHAR(50)   NULL,
+    Status         TINYINT        NOT NULL,  -- 1 Draft, 2 Sent
+    MatchedCount   INT            NOT NULL CONSTRAINT DF_Campaigns_Matched DEFAULT (0),
+    RecipientCount INT            NOT NULL CONSTRAINT DF_Campaigns_Recipients DEFAULT (0),
+    CreatedBy      INT            NOT NULL CONSTRAINT FK_Campaigns_Users REFERENCES dbo.Users (Id),
+    CreatedAtUtc   DATETIME2(0)   NOT NULL,
+    SentAtUtc      DATETIME2(0)   NULL
 );
 -- #endregion

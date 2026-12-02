@@ -362,3 +362,130 @@ Authorization: Bearer {{token}}
 ###
 GET {{host}}/api/insurance/claims/ageing
 Authorization: Bearer {{token}}
+
+### 41. BRD 8.11: the counter registers a customer with consents (mobile in any format)
+POST {{host}}/api/customers
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "fullName": "Ali Hassan", "mobile": "+20 100 555 1234", "gender": "Male", "birthDate": "1980-03-01",
+  "address": "Beni Suef",
+  "consents": [ { "type": "DataProcessing", "granted": true, "channel": "InPerson" },
+                { "type": "RefillReminders", "granted": true, "channel": "InPerson" } ]
+}
+
+### 42. US-CRM-1: find by mobile; then the profile (health data only for pharmacists and the owner)
+GET {{host}}/api/customers?term=0100555
+Authorization: Bearer {{token}}
+
+###
+GET {{host}}/api/customers/1
+Authorization: Bearer {{token}}
+
+### 43. Marketing consent, separately (CRM-02); a long-term condition (pharmacist)
+POST {{host}}/api/customers/1/consents
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "type": "Marketing", "granted": true, "channel": "WhatsApp" }
+
+###
+POST {{host}}/api/customers/1/conditions
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "conditionCode": "DIABETES", "note": "type 2" }
+
+### 44. The points programme: 1 point per EGP, 1 point = 0.10 EGP, 50 at a time, 12 months, Silver from 3,000 a year
+PUT {{host}}/api/loyalty/program
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "isEnabled": true, "pointsPerEgp": 1, "prescriptionMultiplier": 1, "overTheCounterMultiplier": 1.5,
+  "controlledMultiplier": 0, "pointValue": 0.1, "minRedeemPoints": 50, "expiryMonths": 12,
+  "tiers": [ { "name": "Silver", "minPointsPerYear": 3000, "earnMultiplier": 1.25 },
+             { "name": "Gold", "minPointsPerYear": 10000, "earnMultiplier": 1.5 } ],
+  "excludedItemIds": [ 2 ]
+}
+
+### 45. A sale for the customer: 100 points pay 10 EGP, the rest in cash (POS-09, CRM-04)
+POST {{host}}/api/sales
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "branchId": 1,
+  "lines": [ { "itemId": 4, "unit": "Box", "quantity": 1 } ],
+  "payments": [ { "method": "Cash", "amount": 190 } ],
+  "customerId": 1,
+  "redeemPoints": 100
+}
+
+### 46. Credit account: open it with a limit, sell on it, collect a payment, see the statement (CRM-06)
+PUT {{host}}/api/customers/1/credit-limit
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "limit": 1500 }
+
+###
+POST {{host}}/api/sales
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "branchId": 1, "lines": [ { "itemId": 3, "unit": "Box", "quantity": 1 } ],
+  "payments": [ { "method": "CustomerCredit", "amount": 100 } ], "customerId": 1 }
+
+###
+POST {{host}}/api/customers/1/credit/payments
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "branchId": 1, "amount": 60, "method": "Cash", "reference": null }
+
+###
+GET {{host}}/api/customers/1/credit/statement?from=2026-12-01&to=2026-12-31
+Authorization: Bearer {{token}}
+
+### 47. Refill reminders: added automatically from dosed prescriptions; by hand for other medicines (CRM-05)
+POST {{host}}/api/refill-reminders
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "patientId": 1, "itemId": 3, "branchId": 1, "daysOfSupply": 30 }
+
+###
+GET {{host}}/api/refill-reminders?from=2026-12-01&to=2026-12-31&status=Scheduled
+Authorization: Bearer {{token}}
+
+### 48. A campaign to diabetic customers who accepted marketing (CRM-07, BR-CRM-1): preview, create, send
+POST {{host}}/api/campaigns/preview
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "conditionCode": "DIABETES" }
+
+###
+POST {{host}}/api/campaigns
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "name": "Diabetes week", "channel": "WhatsApp", "body": "{name}، فحص سكر مجاني عندنا الأسبوع ده",
+  "criteria": { "conditionCode": "DIABETES" } }
+
+###
+POST {{host}}/api/campaigns/1/send
+Authorization: Bearer {{token}}
+
+### 49. Privacy requests (CRM-08): export everything, then anonymise
+GET {{host}}/api/customers/1/data-export
+Authorization: Bearer {{token}}
+
+###
+POST {{host}}/api/customers/1/anonymise
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "reason": "Customer asked by phone on 2 Dec 2026" }

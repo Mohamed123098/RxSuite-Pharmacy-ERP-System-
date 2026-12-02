@@ -9,7 +9,13 @@ namespace RxSuite.Domain.Sales;
 #region Enums
 
 /// <summary>POS-10 payment methods built so far. Insurance share, credit and loyalty come with their modules.</summary>
-public enum PaymentMethod : byte { Cash = 1, Card = 2, MobileWallet = 3, Fawry = 4, InstaPay = 5, InsuranceCredit = 6 }
+public enum PaymentMethod : byte
+{
+    Cash = 1, Card = 2, MobileWallet = 3, Fawry = 4, InstaPay = 5,
+    InsuranceCredit = 6,  // the insurer's share, added by the system (INS-05)
+    LoyaltyPoints = 7,    // points spent, added by the system (CRM-04)
+    CustomerCredit = 8    // put on the customer's account (CRM-06)
+}
 
 #endregion
 
@@ -139,6 +145,9 @@ public sealed class Sale : TenantEntity<long>
     public decimal VatTotal { get; private set; }
     public decimal ChangeGiven { get; private set; }
     public DateTime SoldAtUtc { get; private set; }
+
+    /// <summary>CRM-03: the customer the receipt belongs to, so their history covers every branch.</summary>
+    public int? PatientId { get; private set; }
     public IReadOnlyList<SaleLine> Lines => _lines;
     public IReadOnlyList<SalePayment> Payments => _payments;
 
@@ -174,6 +183,13 @@ public sealed class Sale : TenantEntity<long>
 
         sale.ApplyPayments(tendered.ToList());
         return sale;
+    }
+
+    /// <summary>Links the receipt to its customer before it is saved.</summary>
+    public void AttachCustomer(int patientId)
+    {
+        if (Id != 0) throw new DomainException("The customer is set before the receipt is saved.");
+        PatientId = patientId;
     }
 
     /// <summary>

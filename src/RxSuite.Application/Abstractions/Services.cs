@@ -81,6 +81,9 @@ public interface IPrescriptionImageStore
 
     /// <summary>Reads and decrypts an image of the tenant.</summary>
     Task<byte[]> ReadAsync(int tenantId, string storageKey, CancellationToken cancellationToken);
+
+    /// <summary>CRM-08: removes a stored document for good. A key that is already gone is not an error.</summary>
+    Task DeleteAsync(int tenantId, string storageKey, CancellationToken cancellationToken);
 }
 
 #endregion
@@ -94,6 +97,20 @@ public sealed record EligibilityResult(bool Checked, bool Eligible, string? Refe
 public interface IInsuranceEligibilityGateway
 {
     Task<EligibilityResult> CheckAsync(string insurerCode, string memberId, CancellationToken cancellationToken);
+}
+
+#endregion
+
+#region Customer messages (CRM-05, CRM-07)
+
+public enum MessageOutcome { Sent, Failed, NotConfigured }
+
+public sealed record MessageSendResult(MessageOutcome Outcome, string? ProviderMessageId = null, string? Error = null);
+
+/// <summary>PORT to a WhatsApp Business or SMS provider. One adapter per provider.</summary>
+public interface IMessageGateway
+{
+    Task<MessageSendResult> SendAsync(RxSuite.Domain.Customers.MessageChannel channel, string mobile, string body, CancellationToken ct);
 }
 
 #endregion
