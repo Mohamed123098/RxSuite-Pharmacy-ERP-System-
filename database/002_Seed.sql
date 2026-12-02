@@ -42,6 +42,7 @@ JOIN (VALUES
     (N'OWNER', N'customers.view'), (N'OWNER', N'customers.manage'), (N'OWNER', N'customers.health'),
     (N'OWNER', N'loyalty.manage'), (N'OWNER', N'credit.manage'), (N'OWNER', N'credit.collect'),
     (N'OWNER', N'campaigns.manage'), (N'OWNER', N'privacy.requests'),
+    (N'OWNER', N'online.orders'), (N'OWNER', N'online.zones'), (N'OWNER', N'online.refunds'),
     -- Branch manager
     (N'BRANCH_MANAGER', N'pos.sell'), (N'BRANCH_MANAGER', N'pos.override'), (N'BRANCH_MANAGER', N'pos.return'),
     (N'BRANCH_MANAGER', N'inventory.view'), (N'BRANCH_MANAGER', N'items.manage'), (N'BRANCH_MANAGER', N'prices.change'),
@@ -52,6 +53,7 @@ JOIN (VALUES
     (N'BRANCH_MANAGER', N'reports.branches'), (N'BRANCH_MANAGER', N'insurance.cards'),
     (N'BRANCH_MANAGER', N'customers.view'), (N'BRANCH_MANAGER', N'customers.manage'), (N'BRANCH_MANAGER', N'credit.manage'),
     (N'BRANCH_MANAGER', N'credit.collect'), (N'BRANCH_MANAGER', N'campaigns.manage'),
+    (N'BRANCH_MANAGER', N'online.orders'), (N'BRANCH_MANAGER', N'online.zones'),
     -- Pharmacist
     (N'PHARMACIST', N'pos.sell'), (N'PHARMACIST', N'pos.return'), (N'PHARMACIST', N'rx.dispense'),
     (N'PHARMACIST', N'inventory.view'), (N'PHARMACIST', N'purchasing.create'), (N'PHARMACIST', N'purchasing.receive'),
@@ -59,10 +61,13 @@ JOIN (VALUES
     (N'PHARMACIST', N'transfers.request'), (N'PHARMACIST', N'transfers.ship'), (N'PHARMACIST', N'transfers.receive'),
     (N'PHARMACIST', N'insurance.cards'),
     (N'PHARMACIST', N'customers.view'), (N'PHARMACIST', N'customers.manage'), (N'PHARMACIST', N'customers.health'),
-    (N'PHARMACIST', N'credit.collect'),
+    (N'PHARMACIST', N'credit.collect'), (N'PHARMACIST', N'online.orders'),
     -- Cashier
     (N'CASHIER', N'pos.sell'), (N'CASHIER', N'pos.return'), (N'CASHIER', N'inventory.view'),
     (N'CASHIER', N'customers.view'), (N'CASHIER', N'customers.manage'), (N'CASHIER', N'credit.collect'),
+    (N'CASHIER', N'online.orders'),
+    -- Delivery driver (ONL-07, ONL-08)
+    (N'DRIVER', N'online.deliver'),
     -- Inventory clerk
     (N'INVENTORY_CLERK', N'inventory.view'), (N'INVENTORY_CLERK', N'items.manage'), (N'INVENTORY_CLERK', N'stock.adjust'),
     (N'INVENTORY_CLERK', N'purchasing.create'), (N'INVENTORY_CLERK', N'purchasing.receive'),
@@ -70,6 +75,7 @@ JOIN (VALUES
     -- Accountant
     (N'ACCOUNTANT', N'eta.manage'), (N'ACCOUNTANT', N'inventory.view'), (N'ACCOUNTANT', N'audit.view'), (N'ACCOUNTANT', N'reports.branches'), (N'ACCOUNTANT', N'insurance.manage'), (N'ACCOUNTANT', N'insurance.claims'), (N'ACCOUNTANT', N'insurance.cards'),
     (N'ACCOUNTANT', N'customers.view'), (N'ACCOUNTANT', N'credit.manage'), (N'ACCOUNTANT', N'credit.collect'),
+    (N'ACCOUNTANT', N'online.refunds'),
     -- Hospital pharmacist (its own module is not built yet)
     (N'HOSPITAL_PHARMACIST', N'rx.dispense'), (N'HOSPITAL_PHARMACIST', N'inventory.view'),
     (N'HOSPITAL_PHARMACIST', N'purchasing.receive')

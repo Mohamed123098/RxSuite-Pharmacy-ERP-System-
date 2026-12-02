@@ -6,6 +6,8 @@ using Microsoft.AspNetCore.Mvc;
 using RxSuite.Api.Common;
 using RxSuite.Application.Abstractions;
 using RxSuite.Application.Features.Identity;
+using RxSuite.Application.Features.Online;
+using RxSuite.Domain.Online;
 using RxSuite.Application.Features.Platform;
 
 namespace RxSuite.Api.Controllers;
@@ -88,15 +90,33 @@ public sealed class WebhooksController(IDispatcher dispatcher, IConfiguration co
 {
     public const string SecretHeader = "X-Webhook-Secret";
 
+    public sealed record WhatsAppMessage(string From, string? Name, string? Text, UploadedImage? Image);
+
     [HttpPost("subscription-payment")]
     public async Task<ActionResult<DateOnly>> SubscriptionPayment(
         [FromBody] RecordSubscriptionPaymentCommand command, CancellationToken ct) =>
-        IsTrustedCaller() ? await Send(command, ct) : Unauthorized();
+        IsTrustedCaller("Webhooks:PaymentSecret") ? await Send(command, ct) : Unauthorized();
+
+    /// <summary>AC-ONL-1: an online order was paid. The order is confirmed and goes to preparation.</summary>
+    [HttpPost("online-payment")]
+    public async Task<ActionResult<OrderStatus>> OnlinePayment([FromBody] RecordOnlinePaymentCommand command, CancellationToken ct) =>
+        IsTrustedCaller("Webhooks:PaymentSecret") ? await Send(command, ct) : Unauthorized();
+
+    /// <summary>
+    /// ONL-03: a WhatsApp message to the pharmacy's number. The WhatsApp Business adapter (not built)
+    /// downloads the media and posts this normalised message; the pharmacy is in the route.
+    /// </summary>
+    [HttpPost("whatsapp/{tenantId:int}")]
+    [RequestSizeLimit(10 * 1024 * 1024)]
+    public async Task<ActionResult<long>> WhatsApp(int tenantId, [FromBody] WhatsAppMessage m, CancellationToken ct) =>
+        IsTrustedCaller("Webhooks:WhatsAppSecret")
+            ? await Send(new ReceiveWhatsAppMessageCommand(tenantId, m.From, m.Name, m.Text, m.Image), ct)
+            : Unauthorized();
 
     /// <summary>Constant-time comparison; an unset secret refuses every call.</summary>
-    private bool IsTrustedCaller()
+    private bool IsTrustedCaller(string secretKey)
     {
-        var expected = configuration["Webhooks:PaymentSecret"];
+        var expected = configuration[secretKey];
         var provided = Request.Headers[SecretHeader].ToString();
 
         return !string.IsNullOrEmpty(expected)

@@ -101,6 +101,25 @@ public interface IInsuranceEligibilityGateway
 
 #endregion
 
+#region Online payments (BRD 8.12, Paymob)
+
+public sealed record PaymentLinkResult(bool Configured, string? Url = null, string? Reference = null);
+
+public enum RefundOutcome { Refunded, Failed, NotConfigured }
+
+public sealed record RefundResult(RefundOutcome Outcome, string? Reference = null, string? Error = null);
+
+/// <summary>PORT to the online payment provider (Paymob): payment links and refunds to the original method.</summary>
+public interface IOnlinePaymentGateway
+{
+    Task<PaymentLinkResult> CreateLinkAsync(int tenantId, long orderId, decimal amount, string? mobile, CancellationToken ct);
+
+    /// <summary>BR-ONL-2: back to the card or wallet that paid.</summary>
+    Task<RefundResult> RefundAsync(int tenantId, string paymentReference, decimal amount, CancellationToken ct);
+}
+
+#endregion
+
 #region Customer messages (CRM-05, CRM-07)
 
 public enum MessageOutcome { Sent, Failed, NotConfigured }

@@ -18,6 +18,7 @@ public sealed class BusinessRules
     public ClinicalRules Clinical { get; init; } = new();
     public ControlledRules Controlled { get; init; } = new();
     public CustomerRules Customers { get; init; } = new();
+    public OnlineRules Online { get; init; } = new();
 }
 
 #region Subscription (BRD 8.1)
@@ -130,7 +131,7 @@ public sealed class ControlledRules
 
 #endregion
 
-#region Customers and loyalty (BRD 8.11)
+#region Customers, loyalty and online orders (BRD 8.11, 8.12)
 
 public sealed class CustomerRules
 {
@@ -152,6 +153,22 @@ public sealed class CustomerRules
 
     /// <summary>A message is given up after this many failed attempts.</summary>
     public int MessageMaxAttempts { get; init; } = 5;
+}
+
+/// <summary>BRD 8.12 online orders.</summary>
+public sealed class OnlineRules
+{
+    /// <summary>ONL-04 SLA timers, in minutes: a new order priced, a confirmed one started, prepared, sent out.</summary>
+    public int QuoteSlaMinutes { get; init; } = 15;
+    public int StartSlaMinutes { get; init; } = 10;
+    public int PrepareSlaMinutes { get; init; } = 30;
+    public int DispatchSlaMinutes { get; init; } = 15;
+
+    /// <summary>US-ONL-2: the patient's tracking page; {0} is the order's secret token.</summary>
+    public string TrackingLinkTemplate { get; init; } = "https://shop.rxsuite.app/track/{0}";
+
+    /// <summary>Most prescription images on one order.</summary>
+    public int MaxRxImages { get; init; } = 5;
 }
 
 #endregion

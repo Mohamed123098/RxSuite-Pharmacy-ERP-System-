@@ -62,6 +62,8 @@ public static class DependencyInjection
         services.AddScoped<ILoyaltyRepository, LoyaltyRepository>();
         services.AddScoped<ICreditRepository, CreditRepository>();
         services.AddScoped<IMessagingRepository, MessagingRepository>();
+        services.AddScoped<IDeliveryZoneRepository, DeliveryZoneRepository>();
+        services.AddScoped<IOnlineOrderRepository, OnlineOrderRepository>();
     }
 
     #endregion
@@ -75,6 +77,7 @@ public static class DependencyInjection
         services.AddSingleton<IEtaGateway, UnconfiguredEtaGateway>();
         services.AddSingleton<IInsuranceEligibilityGateway, UnconfiguredInsuranceEligibilityGateway>();
         services.AddSingleton<IMessageGateway, UnconfiguredMessageGateway>();
+        services.AddSingleton<IOnlinePaymentGateway, UnconfiguredOnlinePaymentGateway>();
         services.AddSingleton<IPrescriptionImageStore>(new EncryptedFilePrescriptionImageStore(prescriptionImages));
     }
 

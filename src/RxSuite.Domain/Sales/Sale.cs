@@ -14,7 +14,8 @@ public enum PaymentMethod : byte
     Cash = 1, Card = 2, MobileWallet = 3, Fawry = 4, InstaPay = 5,
     InsuranceCredit = 6,  // the insurer's share, added by the system (INS-05)
     LoyaltyPoints = 7,    // points spent, added by the system (CRM-04)
-    CustomerCredit = 8    // put on the customer's account (CRM-06)
+    CustomerCredit = 8,   // put on the customer's account (CRM-06)
+    OnlinePayment = 9     // paid online before delivery (ONL-01, Paymob)
 }
 
 #endregion

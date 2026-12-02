@@ -70,3 +70,16 @@ internal sealed class UnconfiguredMessageGateway : IMessageGateway
     public Task<MessageSendResult> SendAsync(RxSuite.Domain.Customers.MessageChannel channel, string mobile, string body, CancellationToken ct) =>
         Task.FromResult(new MessageSendResult(MessageOutcome.NotConfigured));
 }
+
+/// <summary>
+/// ADAPTER used until Paymob is connected (BRD 8.12). No payment link is made, so the quote asks the
+/// customer to confirm by message, and refunds wait for the accountant (BR-ONL-2).
+/// </summary>
+internal sealed class UnconfiguredOnlinePaymentGateway : IOnlinePaymentGateway
+{
+    public Task<PaymentLinkResult> CreateLinkAsync(int tenantId, long orderId, decimal amount, string? mobile, CancellationToken ct) =>
+        Task.FromResult(new PaymentLinkResult(false));
+
+    public Task<RefundResult> RefundAsync(int tenantId, string paymentReference, decimal amount, CancellationToken ct) =>
+        Task.FromResult(new RefundResult(RefundOutcome.NotConfigured));
+}

@@ -40,8 +40,8 @@ the front end.
 
 This build is the **core slice** the BRD's delivery plan puts first (months 1-6), plus
 **prescriptions with clinical checks (8.6)**, the **digital controlled-drugs register (8.7)** and
-**multi-branch transfers with HQ views (8.8)**, **insurance with monthly claims (8.10)** and **customers, loyalty
-and credit accounts (8.11)**. The section
+**multi-branch transfers with HQ views (8.8)**, **insurance with monthly claims (8.10)**, **customers, loyalty
+and credit accounts (8.11)** and **online orders with delivery (8.12)**. The section
 [BRD coverage](#-brd-coverage) lists exactly what is built, what is partial and what is not started.
 
 <table>
@@ -346,6 +346,46 @@ flowchart LR
   data, forfeits points, stops messages and deletes card images, while receipts, prescriptions and
   the controlled register keep their own records (BR-CRM-3).
 
+### Online orders and delivery (BRD 8.12)
+
+```mermaid
+stateDiagram-v2
+    direction LR
+    [*] --> New: app / web / WhatsApp / phone
+    New --> Quoted: pharmacy prices it<br/>(Rx items: pharmacist, BR-ONL-1)
+    New --> Confirmed: catalogue order,<br/>no Rx items
+    Quoted --> Confirmed: customer accepts
+    Quoted --> Preparing: paid by link (AC-ONL-1)
+    Confirmed --> Preparing
+    Preparing --> Ready
+    Ready --> OutForDelivery: driver on a run
+    Ready --> Delivered: picked up at the counter
+    OutForDelivery --> Delivered: receipt on the driver's run
+    OutForDelivery --> Ready: nobody at the door
+    New --> Cancelled
+    Quoted --> Cancelled
+    Confirmed --> Cancelled: stock released,<br/>online payment refunded
+    Preparing --> Cancelled
+    Ready --> Cancelled
+```
+
+- **One inbox for every channel** (US-ONL-3). A web or app order is routed to the branch that covers the
+  area and has the items, then the quickest zone (ONL-05). A WhatsApp message waits unassigned until
+  someone reads the prescription photo and routes it. Late orders come first: the SLA timer runs from
+  the last status change (15 min to price, 10 to start, 30 to prepare, 15 to send out, then the zone's ETA).
+- **The public catalogue lists over-the-counter items only** (ONL-11). Prescription medicines are ordered
+  by sending the prescription; the pharmacist reads it, prices it and reviews it (BR-ONL-1). Controlled
+  medicines are never sold online.
+- **Stock leaves the shelf at confirmation** (BR-ONL-3) and comes back if the order is cancelled. The
+  receipt is made on delivery from the reserved batches, so nothing is deducted twice and a cancelled
+  order never had a tax receipt to undo.
+- **A driver's run is a shift** (ONL-08): cash on delivery is the run's cash, the delivery fee goes in as
+  a pay-in, and ending the run is counting the cash like closing a till (a variance above the tolerance
+  needs a manager's PIN).
+- **The patient's side has no login**: the shop is identified by the pharmacy in the URL, an order by a
+  128-bit tracking token, and the public routes are limited to 60 requests a minute per caller. The
+  customer gets a WhatsApp message at every step (ONL-09), with the payment link when paying online.
+
 ---
 
 ## 🧩 Design patterns
@@ -443,6 +483,10 @@ A use case lives in one file with the regions `Command`/`Query`, `Validator`, `H
 | ⭐ Points | `GET/PUT /api/loyalty/program`, `GET /api/customers/{id}/points`, `POST /api/customers/{id}/points/adjustments` |
 | 💳 Accounts | `PUT /api/customers/{id}/credit-limit`, `POST /api/customers/{id}/credit/payments`, `.../credit/adjustments`, `GET /api/customers/{id}/credit/statement`, `GET /api/customers/credit-balances` |
 | 📣 Messages | `GET/POST /api/refill-reminders`, `POST /api/campaigns/preview`, `GET/POST /api/campaigns`, `POST /api/campaigns/{id}/send` |
+| 🛒 Shop (no login) | `GET /api/public/shops/{tenantId}/catalogue`, `GET .../delivery-options`, `POST /api/public/shops/{tenantId}/orders`, `GET /api/public/orders/{token}`, `POST /api/public/orders/{token}/rating` |
+| 📥 Online orders | `GET /api/online-orders`, `GET /api/online-orders/{id}`, `GET .../images/{n}`, `POST .../assign`, `.../quote`, `.../confirm`, `.../advance`, `.../dispatch`, `.../pickup`, `.../cancel`, `.../refund`; `GET/POST /api/delivery-zones`, `PUT /api/delivery-zones/{id}` |
+| 🛵 Driver | `POST /api/driver/runs`, `GET /api/driver/deliveries`, `POST /api/driver/deliveries/{id}/delivered`, `.../return`, `GET /api/driver/runs/{id}`, `POST /api/driver/runs/{id}/end` |
+| 🔗 Webhooks | `POST /api/webhooks/whatsapp/{tenantId}`, `POST /api/webhooks/online-payment` (shared-secret header) |
 | 🛡️ Privacy | `GET /api/customers/{id}/data-export`, `POST /api/customers/{id}/anonymise` |
 | 🔐 Controlled register | `GET /api/controlled-register`, `GET /api/controlled-register/export`, `GET /api/controlled-register/monthly-summary`, `GET /api/controlled-register/status`, `POST /api/controlled-register/balance-checks`, `POST /api/controlled-register/{entryId}/corrections` |
 
@@ -467,7 +511,7 @@ WhatsApp/SMS queue every minute.
 | 8.8 | Multi-branch and warehouse | 🟡 Core built |
 | 8.10 | Insurance | 🟡 Core built |
 | 8.11 | Customers & loyalty | 🟡 Core built |
-| 8.12 | Online orders | ⚪ Not started |
+| 8.12 | Online orders | 🟡 Core built |
 | 8.13 | Hospital | ⚪ Not started |
 | 8.14 | Reports | ⚪ Not started |
 | 8.15 | AI | ⚪ Not started |
@@ -491,6 +535,7 @@ WhatsApp/SMS queue every minute.
 | 8.8 Multi-branch | MBR-02, MBR-03, MBR-04, MBR-05; BR-MBR-1, 2, 3; AC-MBR-1 |
 | 8.10 Insurance | INS-01, INS-02, INS-03, INS-04, INS-05, INS-08, INS-09; BR-INS-1, 2, 3; AC-INS-1 |
 | 8.11 Customers & loyalty | CRM-01, CRM-02, CRM-03, CRM-04, CRM-06, CRM-07, CRM-08; BR-CRM-1, 2, 3; AC-CRM-1 |
+| 8.12 Online orders | ONL-04, ONL-05, ONL-06, ONL-08, ONL-10, ONL-11; BR-ONL-1, 3; AC-ONL-1 |
 
 </details>
 
@@ -544,7 +589,17 @@ WhatsApp/SMS queue every minute.
   Each insurer's Excel template, an insurer API and a zip of the supporting documents are not built.
 - INS-08 the accountant enters the paid and rejected amount of each sale; reading a remittance file
   to match payments automatically is not built.
-- CRM-01 one address per customer; the address book for deliveries comes with online orders (8.12).
+- CRM-01 the profile keeps one address; delivery addresses go into an address book from each order.
+- ONL-01 the shop's API (catalogue, delivery options, checkout, tracking, rating) is built; **the patient
+  app and web pages, patient accounts (OTP login), order history and reorder are not**. ONL-02
+  white-label branding is not built.
+- ONL-03 orders, photos and quotes over WhatsApp work through a normalised webhook; **the WhatsApp
+  Business adapter** (receiving media from Meta and sending through the queue) is not written.
+- ONL-07 the driver's list, map and call links, cash and proof photo are API endpoints; there is no
+  driver app screen yet. ONL-09 sends WhatsApp messages; push notifications need the app.
+- BR-ONL-2 refunds go through the payment port, but **no Paymob adapter is connected**:
+  `UnconfiguredOnlinePaymentGateway` makes no payment links and leaves refunds for the accountant.
+- ONL-06 zones are lists of area names; map polygons are not built.
 - CRM-05 reminders are queued and timed, but **no WhatsApp or SMS provider is connected**:
   `UnconfiguredMessageGateway` keeps them in the queue. The reorder link points to a page that comes
   with online orders (8.12).
@@ -562,7 +617,7 @@ WhatsApp/SMS queue every minute.
 
 SUB-02, 05, 07-10, 13-18 · USR-05, 06, 08, 09, 13, 14 · POS-06 (always blocks), 08, 11, 12,
 17-21 · INV-03, 10, 11, 13-16 · PUR-02, 05, 08, 09, 11-13 · ACC-01, 02, 08-13 · and the whole of
-8.12 Online orders, 8.13 Hospital, 8.14 Reports, 8.15 AI,
+8.13 Hospital, 8.14 Reports, 8.15 AI,
 8.16 Integrations.
 
 </details>
@@ -620,6 +675,16 @@ SUB-02, 05, 07-10, 13-18 · USR-05, 06, 08, 09, 13, 14 · POS-06 (always blocks)
     consents; health data is for pharmacists and the owner; credit limits for the owner, branch
     managers and accountants; campaigns for the owner and branch managers; privacy requests for the
     owner only.
+22. **The delivery fee is not on the tax receipt**: the receipt lists the medicines; the fee is collected
+    with the order (a pay-in on the driver's run, or inside the online payment). If the fee must appear
+    on the ETA document, it needs a "delivery" service item.
+23. **Online orders earn no loyalty points yet**, and they are not linked to a recorded prescription:
+    the prescription photos stay on the order.
+24. **An online-paid order leaves the branch only once it is paid**; a payment that arrives when the stock
+    is gone leaves the order paid and quoted for the pharmacy to decide (cancel and refund, or wait).
+25. **Online roles** (seed): pharmacists, cashiers and branch managers work the inbox; branch managers
+    and the owner manage zones; drivers (role DRIVER) see and deliver only their own orders; refunds
+    made by hand are recorded by the owner or the accountant.
 
 ---
 
@@ -632,7 +697,7 @@ SUB-02, 05, 07-10, 13-18 · USR-05, 06, 08, 09, 13, 14 · POS-06 (always blocks)
 | Check | Result |
 |---|---|
 | Compile | ✅ Warning-free on the .NET 10 SDK with stand-ins for Dapper and Microsoft.Data.SqlClient (the .NET 11 SDK and NuGet were not reachable where this was built) |
-| Behaviour | ✅ 288 checks of the use cases and domain rules pass against in-memory repositories |
+| Behaviour | ✅ 335 checks of the use cases and domain rules pass against in-memory repositories |
 | HTTP | ✅ Run end to end with in-memory repositories: sign-up, login, token, permissions, sale, return, shift report, webhook, background jobs |
 | SQL syntax | ✅ Scripts pass a T-SQL syntax parser; every procedure name and parameter matches its C# call |
 | Build on .NET 11 | ❌ Not done |

@@ -48,6 +48,10 @@ public static class Permissions
     public const string CreditCollect = "credit.collect";        // CRM-06: take a payment towards a balance
     public const string CampaignsManage = "campaigns.manage";    // CRM-07: segments and campaigns
     public const string PrivacyRequests = "privacy.requests";    // CRM-08: export or anonymise a customer
+    public const string OnlineOrders = "online.orders";          // ONL-04/05: inbox, quote, confirm, prepare, dispatch
+    public const string DeliveryZones = "online.zones";          // ONL-06: zones, fees, minimum, time
+    public const string OnlineDeliver = "online.deliver";        // ONL-07/08: the driver's deliveries and cash
+    public const string OnlineRefunds = "online.refunds";        // BR-ONL-2: record refunds made outside the gateway
 }
 
 #endregion

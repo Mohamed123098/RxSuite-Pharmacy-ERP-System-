@@ -265,7 +265,8 @@ CREATE TABLE dbo.StockMovements
     BatchId      INT           NOT NULL CONSTRAINT FK_StockMovements_Batches REFERENCES dbo.Batches (Id),
     ItemId       INT           NOT NULL,
     Quantity     INT           NOT NULL,  -- signed: + in, - out
-    Type         TINYINT       NOT NULL,  -- 1 Purchase, 2 Sale, 3 SaleReturn, 4 Adjustment, 5 TransferOut, 6 TransferIn
+    Type         TINYINT       NOT NULL,  -- 1 Purchase, 2 Sale, 3 SaleReturn, 4 Adjustment, 5 TransferOut, 6 TransferIn,
+                                          -- 7 OrderReservation, 8 OrderRelease (BR-ONL-3)
     DocumentType NVARCHAR(30)  NOT NULL,
     DocumentId   BIGINT        NOT NULL,
     Reason       NVARCHAR(300) NULL,
@@ -444,7 +445,7 @@ CREATE TABLE dbo.SalePayments
     Id        BIGINT IDENTITY(1,1) NOT NULL CONSTRAINT PK_SalePayments PRIMARY KEY,
     SaleId    BIGINT        NOT NULL CONSTRAINT FK_SalePayments_Sales REFERENCES dbo.Sales (Id),
     TenantId  INT           NOT NULL,
-    Method    TINYINT       NOT NULL,  -- 1 Cash, 2 Card, 3 MobileWallet, 4 Fawry, 5 InstaPay, 6 InsuranceCredit, 7 LoyaltyPoints, 8 CustomerCredit
+    Method    TINYINT       NOT NULL,  -- 1 Cash, 2 Card, 3 MobileWallet, 4 Fawry, 5 InstaPay, 6 InsuranceCredit, 7 LoyaltyPoints, 8 CustomerCredit, 9 OnlinePayment
     Amount    DECIMAL(18,2) NOT NULL,
     Reference NVARCHAR(100) NULL
 );
@@ -1095,4 +1096,132 @@ CREATE TABLE dbo.Campaigns
     CreatedAtUtc   DATETIME2(0)   NOT NULL,
     SentAtUtc      DATETIME2(0)   NULL
 );
+-- #endregion
+
+-- #region Online orders and delivery (BRD 8.12)
+-- ONL-06: the areas a branch delivers to, with fee, minimum order and time.
+CREATE TABLE dbo.DeliveryZones
+(
+    Id         INT IDENTITY(1,1) NOT NULL CONSTRAINT PK_DeliveryZones PRIMARY KEY,
+    TenantId   INT           NOT NULL,
+    BranchId   INT           NOT NULL CONSTRAINT FK_DeliveryZones_Branches REFERENCES dbo.Branches (Id),
+    Name       NVARCHAR(100) NOT NULL,
+    Fee        DECIMAL(18,2) NOT NULL CONSTRAINT CK_DeliveryZones_Fee CHECK (Fee >= 0),
+    MinOrder   DECIMAL(18,2) NOT NULL CONSTRAINT CK_DeliveryZones_Min CHECK (MinOrder >= 0),
+    EtaMinutes INT           NOT NULL CONSTRAINT CK_DeliveryZones_Eta CHECK (EtaMinutes > 0),
+    IsActive   BIT           NOT NULL
+);
+
+CREATE TABLE dbo.DeliveryZoneAreas
+(
+    ZoneId   INT           NOT NULL CONSTRAINT FK_DeliveryZoneAreas_Zones REFERENCES dbo.DeliveryZones (Id),
+    TenantId INT           NOT NULL,
+    Area     NVARCHAR(100) NOT NULL,
+    AreaKey  NVARCHAR(100) NOT NULL,  -- lower case, single spaces: what matching uses
+    CONSTRAINT PK_DeliveryZoneAreas PRIMARY KEY (ZoneId, AreaKey)
+);
+CREATE INDEX IX_DeliveryZoneAreas_Key ON dbo.DeliveryZoneAreas (TenantId, AreaKey);
+
+-- CRM-01 / ONL-01 address book, filled from delivery orders.
+CREATE TABLE dbo.CustomerAddresses
+(
+    Id           INT IDENTITY(1,1) NOT NULL CONSTRAINT PK_CustomerAddresses PRIMARY KEY,
+    TenantId     INT           NOT NULL,
+    PatientId    INT           NOT NULL CONSTRAINT FK_CustomerAddresses_Patients REFERENCES dbo.Patients (Id),
+    Area         NVARCHAR(100) NOT NULL,
+    Address      NVARCHAR(300) NOT NULL,
+    CreatedAtUtc DATETIME2(0)  NOT NULL CONSTRAINT DF_CustomerAddresses_CreatedAtUtc DEFAULT (SYSUTCDATETIME()),
+    CONSTRAINT UQ_CustomerAddresses UNIQUE (TenantId, PatientId, Area, Address)
+);
+
+-- Key data "Online order".
+CREATE TABLE dbo.OnlineOrders
+(
+    Id                 BIGINT IDENTITY(1,1) NOT NULL CONSTRAINT PK_OnlineOrders PRIMARY KEY,
+    TenantId           INT            NOT NULL CONSTRAINT FK_OnlineOrders_Tenants REFERENCES dbo.Tenants (Id),
+    Channel            TINYINT        NOT NULL,  -- 1 App, 2 Web, 3 WhatsApp, 4 Phone
+    PatientId          INT            NOT NULL CONSTRAINT FK_OnlineOrders_Patients REFERENCES dbo.Patients (Id),
+    BranchId           INT            NULL CONSTRAINT FK_OnlineOrders_Branches REFERENCES dbo.Branches (Id),  -- NULL: not routed yet
+    Fulfilment         TINYINT        NOT NULL,  -- 1 Delivery, 2 Pickup
+    Area               NVARCHAR(100)  NULL,
+    Address            NVARCHAR(300)  NULL,
+    ZoneId             INT            NULL CONSTRAINT FK_OnlineOrders_Zones REFERENCES dbo.DeliveryZones (Id),
+    DeliveryFee        DECIMAL(18,2)  NOT NULL,
+    MinOrder           DECIMAL(18,2)  NOT NULL,
+    EtaMinutes         INT            NULL,
+    PaymentMethod      TINYINT        NOT NULL,  -- 1 CashOnDelivery, 2 Online
+    PaymentStatus      TINYINT        NOT NULL,  -- 1 Unpaid, 2 Paid, 3 RefundPending, 4 Refunded
+    PaymentReference   NVARCHAR(100)  NULL,
+    PaymentLink        NVARCHAR(500)  NULL,
+    Status             TINYINT        NOT NULL,  -- ONL-04: 1 New .. 7 Delivered, 8 Cancelled
+    CreatedAtUtc       DATETIME2(0)   NOT NULL,
+    StatusChangedAtUtc DATETIME2(0)   NOT NULL,  -- the SLA timer starts here
+    CustomerNote       NVARCHAR(2000) NULL,
+    CancelReason       NVARCHAR(300)  NULL,
+    QuotedBy           INT            NULL CONSTRAINT FK_OnlineOrders_QuotedBy REFERENCES dbo.Users (Id),
+    PharmacistReviewed BIT            NOT NULL,  -- BR-ONL-1
+    DriverId           INT            NULL CONSTRAINT FK_OnlineOrders_Driver REFERENCES dbo.Users (Id),
+    SaleId             BIGINT         NULL CONSTRAINT FK_OnlineOrders_Sales REFERENCES dbo.Sales (Id),
+    CashCollected      DECIMAL(18,2)  NULL,
+    ProofImageKey      NVARCHAR(200)  NULL,
+    DeliveredAtUtc     DATETIME2(0)   NULL,
+    Rating             TINYINT        NULL CONSTRAINT CK_OnlineOrders_Rating CHECK (Rating BETWEEN 1 AND 5),
+    Feedback           NVARCHAR(500)  NULL,
+    TrackingToken      CHAR(32)       NOT NULL,
+    CONSTRAINT UQ_OnlineOrders_Token UNIQUE (TrackingToken)
+);
+CREATE INDEX IX_OnlineOrders_Inbox ON dbo.OnlineOrders (TenantId, BranchId, Status, StatusChangedAtUtc);
+CREATE INDEX IX_OnlineOrders_Driver ON dbo.OnlineOrders (TenantId, DriverId, Status) WHERE DriverId IS NOT NULL;
+CREATE INDEX IX_OnlineOrders_Patient ON dbo.OnlineOrders (TenantId, PatientId, Channel, Status);
+
+CREATE TABLE dbo.OnlineOrderLines
+(
+    OrderId    BIGINT        NOT NULL CONSTRAINT FK_OnlineOrderLines_Orders REFERENCES dbo.OnlineOrders (Id),
+    LineNumber INT           NOT NULL,
+    TenantId   INT           NOT NULL,
+    ItemId     INT           NOT NULL CONSTRAINT FK_OnlineOrderLines_Items REFERENCES dbo.Items (Id),
+    ItemName   NVARCHAR(200) NOT NULL,
+    Unit       TINYINT       NOT NULL,
+    Quantity   INT           NOT NULL CONSTRAINT CK_OnlineOrderLines_Quantity CHECK (Quantity > 0),
+    BaseUnits  INT           NOT NULL,
+    UnitPrice  DECIMAL(18,2) NOT NULL,
+    LineTotal  DECIMAL(18,2) NOT NULL,
+    IsRxOnly   BIT           NOT NULL,
+    CONSTRAINT PK_OnlineOrderLines PRIMARY KEY (OrderId, LineNumber)
+);
+
+-- Key data "Rx images": encrypted in the document store.
+CREATE TABLE dbo.OnlineOrderImages
+(
+    OrderId  BIGINT        NOT NULL CONSTRAINT FK_OnlineOrderImages_Orders REFERENCES dbo.OnlineOrders (Id),
+    Seq      INT           NOT NULL,
+    TenantId INT           NOT NULL,
+    ImageKey NVARCHAR(200) NOT NULL,
+    CONSTRAINT PK_OnlineOrderImages PRIMARY KEY (OrderId, Seq)
+);
+
+-- BR-ONL-3: stock set aside per line and batch while the order is confirmed.
+CREATE TABLE dbo.OnlineOrderReservations
+(
+    OrderId    BIGINT        NOT NULL CONSTRAINT FK_OnlineOrderReservations_Orders REFERENCES dbo.OnlineOrders (Id),
+    LineNumber INT           NOT NULL,
+    BatchId    INT           NOT NULL CONSTRAINT FK_OnlineOrderReservations_Batches REFERENCES dbo.Batches (Id),
+    TenantId   INT           NOT NULL,
+    Quantity   INT           NOT NULL CONSTRAINT CK_OnlineOrderReservations_Quantity CHECK (Quantity > 0),
+    UnitCost   DECIMAL(18,6) NOT NULL,
+    CONSTRAINT PK_OnlineOrderReservations PRIMARY KEY (OrderId, LineNumber, BatchId)
+);
+
+-- Key data "status history", appended only.
+CREATE TABLE dbo.OnlineOrderHistory
+(
+    Id       BIGINT IDENTITY(1,1) NOT NULL CONSTRAINT PK_OnlineOrderHistory PRIMARY KEY,
+    OrderId  BIGINT        NOT NULL CONSTRAINT FK_OnlineOrderHistory_Orders REFERENCES dbo.OnlineOrders (Id),
+    TenantId INT           NOT NULL,
+    Status   TINYINT       NOT NULL,
+    AtUtc    DATETIME2(0)  NOT NULL,
+    ByUserId INT           NULL,
+    Note     NVARCHAR(300) NULL
+);
+CREATE INDEX IX_OnlineOrderHistory_Order ON dbo.OnlineOrderHistory (OrderId, Id);
 -- #endregion

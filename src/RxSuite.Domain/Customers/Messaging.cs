@@ -88,7 +88,7 @@ public sealed class RefillReminder : TenantEntity<long>
 #region Outgoing messages
 
 public enum MessageChannel : byte { WhatsApp = 1, Sms = 2 }
-public enum MessagePurpose : byte { RefillReminder = 1, Campaign = 2 }
+public enum MessagePurpose : byte { RefillReminder = 1, Campaign = 2, OrderUpdate = 3 }
 public enum MessageStatus : byte { Queued = 1, Sent = 2, Failed = 3, Cancelled = 4 }
 
 /// <summary>AGGREGATE ROOT. One WhatsApp or SMS message to a customer, waiting in the queue or sent.</summary>

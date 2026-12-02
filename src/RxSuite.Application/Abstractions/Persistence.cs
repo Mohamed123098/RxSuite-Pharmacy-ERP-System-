@@ -22,6 +22,8 @@ using RxSuite.Domain.Transfers;
 using RxSuite.Domain.Insurance;
 using RxSuite.Application.Features.Customers;
 using RxSuite.Domain.Customers;
+using RxSuite.Application.Features.Online;
+using RxSuite.Domain.Online;
 
 namespace RxSuite.Application.Abstractions;
 
@@ -477,6 +479,66 @@ public interface IMessagingRepository
 
     /// <summary>CRM-07: the customers a segment matches (never anonymised ones), with their marketing consent.</summary>
     Task<IReadOnlyList<AudienceMember>> GetAudienceAsync(SegmentCriteria criteria, DateTime nowUtc, CancellationToken ct);
+}
+
+#endregion
+
+#region Online orders (BRD 8.12)
+
+public interface IDeliveryZoneRepository
+{
+    Task<int> AddAsync(DeliveryZone zone, CancellationToken ct);
+    Task<DeliveryZone?> GetByIdAsync(int zoneId, CancellationToken ct);
+    Task UpdateAsync(DeliveryZone zone, CancellationToken ct);
+    Task<IReadOnlyList<DeliveryZone>> GetAllAsync(int? branchId, CancellationToken ct);
+}
+
+public interface IOnlineOrderRepository
+{
+    #region With a logged-in user (staff and drivers)
+
+    Task<OnlineOrder?> GetByIdAsync(long orderId, CancellationToken ct);
+
+    /// <summary>ONL-04: the branch's orders (or every branch the user may see), open ones first.</summary>
+    Task<IReadOnlyList<OrderInboxRow>> GetInboxAsync(int? branchId, OrderStatus? status, bool unassignedToo, CancellationToken ct);
+    Task<IReadOnlyList<DriverOrderRow>> GetDriverOrdersAsync(int driverId, CancellationToken ct);
+
+    /// <summary>ONL-08: the orders a driver delivered during one run (shift).</summary>
+    Task<IReadOnlyList<DeliveredOrderRow>> GetRunDeliveriesAsync(int shiftId, CancellationToken ct);
+    Task<int> CountOutWithDriverAsync(int driverId, CancellationToken ct);
+
+    #endregion
+
+    #region Without a logged-in user: the tenant comes from the request or the order
+
+    Task<long> AddAsync(OnlineOrder order, CancellationToken ct);
+
+    /// <summary>Saves the header, lines, images and reservations, and appends the new history entries.</summary>
+    Task UpdateAsync(OnlineOrder order, int historyCountWhenLoaded, CancellationToken ct);
+    Task<OnlineOrder?> GetForTenantAsync(int tenantId, long orderId, CancellationToken ct);
+    Task<OnlineOrder?> GetByTrackingTokenAsync(string token, CancellationToken ct);
+
+    /// <summary>ONL-03: the customer's order still being priced on WhatsApp, if any.</summary>
+    Task<OnlineOrder?> GetOpenWhatsAppOrderAsync(int tenantId, int patientId, CancellationToken ct);
+
+    /// <summary>The customer with this mobile, created (name only) when the number is new.</summary>
+    Task<int> GetOrCreateCustomerAsync(int tenantId, string mobile, string? name, CancellationToken ct);
+    Task<CustomerContact?> GetCustomerContactAsync(int tenantId, int patientId, CancellationToken ct);
+    Task<int> AddCustomerAddressAsync(int tenantId, int patientId, string area, string address, CancellationToken ct);
+
+    /// <summary>ONL-01 / ONL-11: active, over-the-counter items only, with the branch's price and whether it has stock.</summary>
+    Task<IReadOnlyList<CatalogueItem>> GetCatalogueAsync(int tenantId, string? term, int? branchId, CancellationToken ct);
+    Task<IReadOnlyList<DeliveryZone>> GetActiveZonesAsync(int tenantId, CancellationToken ct);
+    Task<IReadOnlyList<RxSuite.Domain.Catalog.Item>> GetItemsAsync(int tenantId, IEnumerable<int> itemIds, CancellationToken ct);
+    Task<IReadOnlyList<RxSuite.Domain.Catalog.BranchItemSetting>> GetBranchSettingsAsync(int tenantId, int branchId, IEnumerable<int> itemIds,
+        CancellationToken ct);
+    Task<IReadOnlyList<RxSuite.Domain.Inventory.Batch>> GetBatchesAsync(int tenantId, int branchId, IEnumerable<int> itemIds, CancellationToken ct);
+
+    /// <summary>BR-ONL-3: reserves or releases stock (signed movements). False, changing nothing, when a batch would go below zero.</summary>
+    Task<bool> ApplyStockMovementsAsync(int tenantId, int userId, int branchId, IEnumerable<RxSuite.Domain.Inventory.StockMovement> movements,
+        CancellationToken ct);
+
+    #endregion
 }
 
 #endregion

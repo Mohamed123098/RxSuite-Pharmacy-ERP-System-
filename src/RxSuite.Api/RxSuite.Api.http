@@ -489,3 +489,129 @@ Authorization: Bearer {{token}}
 Content-Type: application/json
 
 { "reason": "Customer asked by phone on 2 Dec 2026" }
+
+### 50. BRD 8.12: a delivery zone for branch 1 (fee 20, minimum 100, 45 minutes)
+POST {{host}}/api/delivery-zones
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "branchId": 1, "name": "East", "areas": [ "Nasr City", "Heliopolis" ], "fee": 20, "minOrder": 100, "etaMinutes": 45, "isActive": true }
+
+### 51. The web shop, no login: catalogue (OTC only), delivery to an area, then an order paid on delivery
+GET {{host}}/api/public/shops/1/catalogue?term=vitamin&branchId=1
+
+###
+GET {{host}}/api/public/shops/1/delivery-options?area=Heliopolis
+
+###
+POST {{host}}/api/public/shops/1/orders
+Content-Type: application/json
+
+{
+  "channel": "Web", "mobile": "01005556666", "name": "Hoda", "fulfilment": "Delivery",
+  "area": "Heliopolis", "address": "12 Merghany St", "payment": "CashOnDelivery",
+  "lines": [ { "itemId": 4, "unit": "Box", "quantity": 1 } ],
+  "rxImages": null, "note": "Please call before coming"
+}
+
+### 52. US-ONL-2: the patient's tracking page (the token comes back from the order)
+GET {{host}}/api/public/orders/REPLACE_WITH_THE_32_CHARACTER_TOKEN
+
+### 53. ONL-04: the inbox (late first), confirm (stock reserved), prepare, ready
+GET {{host}}/api/online-orders?branchId=1
+Authorization: Bearer {{token}}
+
+###
+POST {{host}}/api/online-orders/1/confirm
+Authorization: Bearer {{token}}
+
+###
+POST {{host}}/api/online-orders/1/advance
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "step": "StartPreparing" }
+
+###
+POST {{host}}/api/online-orders/1/advance
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "step": "MarkReady" }
+
+### 54. The driver starts a run (with 100 EGP change), the branch sends the order out with them
+POST {{host}}/api/driver/runs
+Authorization: Bearer {{driverToken}}
+Content-Type: application/json
+
+{ "branchId": 1, "openingFloat": 100 }
+
+###
+POST {{host}}/api/online-orders/1/dispatch
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "driverId": 7 }
+
+### 55. US-ONL-4: the driver's list, delivered with 220 EGP and a proof photo, then the run's cash (ONL-08)
+GET {{host}}/api/driver/deliveries
+Authorization: Bearer {{driverToken}}
+
+###
+POST {{host}}/api/driver/deliveries/1/delivered
+Authorization: Bearer {{driverToken}}
+Content-Type: multipart/form-data; boundary=b
+
+--b
+Content-Disposition: form-data; name="cashCollected"
+
+220
+--b
+Content-Disposition: form-data; name="proof"; filename="door.jpg"
+Content-Type: image/jpeg
+
+< ./door.jpg
+--b--
+
+###
+POST {{host}}/api/driver/runs/9/end
+Authorization: Bearer {{driverToken}}
+Content-Type: application/json
+
+{ "countedCash": 320, "note": null, "approval": null }
+
+### 56. US-ONL-1: a prescription photo on WhatsApp (sent by the WhatsApp adapter with the shared secret)
+POST {{host}}/api/webhooks/whatsapp/1
+X-Webhook-Secret: {{whatsappSecret}}
+Content-Type: application/json
+
+{ "from": "+201001234567", "name": "Mona", "text": "عايز الروشتة دي",
+  "image": { "contentType": "image/png", "content": "iVBORw0KGgoAAAANSUhEUg==" } }
+
+### 57. Route it, then the pharmacist prices it with a payment link (BR-ONL-1)
+POST {{host}}/api/online-orders/2/assign
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "branchId": 1, "fulfilment": "Delivery", "area": "Nasr City", "address": "5 Abbas St" }
+
+###
+POST {{host}}/api/online-orders/2/quote
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "lines": [ { "itemId": 1, "unit": "Box", "quantity": 1 } ], "payment": "Online" }
+
+### 58. AC-ONL-1: Paymob confirms the payment -> the order is confirmed, stock reserved, "preparing"
+POST {{host}}/api/webhooks/online-payment
+X-Webhook-Secret: {{paymentSecret}}
+Content-Type: application/json
+
+{ "tenantId": 1, "orderId": 2, "reference": "PMB-1", "amount": 140 }
+
+### 59. Cancel: stock released, the online payment refunded (BR-ONL-2)
+POST {{host}}/api/online-orders/2/cancel
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "reason": "The brand on the prescription is out of stock" }
