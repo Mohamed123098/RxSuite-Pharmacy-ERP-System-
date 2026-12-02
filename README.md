@@ -41,7 +41,8 @@ the front end.
 This build is the **core slice** the BRD's delivery plan puts first (months 1-6), plus
 **prescriptions with clinical checks (8.6)**, the **digital controlled-drugs register (8.7)** and
 **multi-branch transfers with HQ views (8.8)**, **insurance with monthly claims (8.10)**, **customers, loyalty
-and credit accounts (8.11)** and **online orders with delivery (8.12)**. The section
+and credit accounts (8.11)**, **online orders with delivery (8.12)** and the **hospital inpatient pharmacy
+(8.13)**. The section
 [BRD coverage](#-brd-coverage) lists exactly what is built, what is partial and what is not started.
 
 <table>
@@ -386,6 +387,44 @@ stateDiagram-v2
   128-bit tracking token, and the public routes are limited to 60 requests a minute per caller. The
   customer gets a WhatsApp message at every step (ONL-09), with the payment link when paying online.
 
+### Hospital inpatient pharmacy (BRD 8.13)
+
+```mermaid
+flowchart LR
+    HIS["🏥 HIS<br/>(HL7 A01/A02/A03)"] -->|admit · transfer · discharge| ADM["🛏️ Admission<br/>ward · bed · MRN · payer"]
+    DOC["👨‍⚕️ Doctor / nurse"] -->|drug · dose · route · every N h<br/>STAT / PRN / discharge| ORD["📝 Medication order"]
+    ADM --> ORD
+    ORD --> Q{"🔎 Pharmacist verifies<br/>clinical checks + duplicate order"}
+    Q -->|reject| X["❌ Rejected"]
+    Q -->|verify, overrides with reasons| CART["🧺 24-hour cart<br/>labels per patient (AC-HSP-1)"]
+    ORD -.->|STAT: issue now,<br/>verify within 60 min| DOSE
+    CART -->|send| DOSE["💊 Unit doses<br/>FEFO, ward issue"]
+    DOSE --> MAR["📋 MAR<br/>given · held · refused"]
+    DOSE -->|unused| RET["↩️ Return to stock"]
+    DOSE --> BILL["💰 Bill = issued − returned<br/>(BR-HSP-2) → CSV for the HIS"]
+    RET --> BILL
+```
+
+- **A hospital is a branch of type Hospital** with wards and beds. The ward/bed board shows who is in
+  each bed and how many orders wait for the pharmacist. An admission holds the MRN, the bed, the payer
+  (self-pay, insurance card, or the HIS account) and the HIS visit number, so the HIS's integration
+  engine can send HL7 ADT messages as calls with a service account. One patient per bed and one stay per
+  patient at a time are enforced in the database as well.
+- **Orders** have drug, dose, route, frequency, start and stop, prescriber and the STAT / PRN / discharge
+  flags (HSP-02). The pharmacist's queue runs **the counter's checks** (allergies, interactions,
+  duplicate therapy, age, daily dose) with the patient's other active orders as current medicines, plus
+  a **duplicate-order check** (HSP-03). Major alerts need a reason, kept on the order.
+- **Nothing reaches the ward unverified, except a STAT dose** (BR-HSP-1): it leaves once, at once, and
+  waits in the queue, flagged overdue after 60 minutes and shown first.
+- **The 24-hour cart** lists every scheduled dose time not issued yet, per patient, with the label text
+  and a pick list (AC-HSP-1: every 8 hours → 3 doses). Sending it takes each dose from stock First-Expiry-
+  First-Out and records the batch, so a dose time is never issued twice.
+- **The nurse's MAR** records each dose as given, held or refused, with the time and the reason (HSP-06).
+  Unused doses come back to stock and off the bill (HSP-07); **the bill is doses issued minus doses
+  returned** (BR-HSP-2), exported as a CSV for the HIS billing interface (HSP-08).
+- **Discharge** stops the ward orders and keeps the discharge medicines for the print in English and
+  Arabic with the allergies (HSP-09).
+
 ---
 
 ## 🧩 Design patterns
@@ -486,6 +525,10 @@ A use case lives in one file with the regions `Command`/`Query`, `Validator`, `H
 | 🛒 Shop (no login) | `GET /api/public/shops/{tenantId}/catalogue`, `GET .../delivery-options`, `POST /api/public/shops/{tenantId}/orders`, `GET /api/public/orders/{token}`, `POST /api/public/orders/{token}/rating` |
 | 📥 Online orders | `GET /api/online-orders`, `GET /api/online-orders/{id}`, `GET .../images/{n}`, `POST .../assign`, `.../quote`, `.../confirm`, `.../advance`, `.../dispatch`, `.../pickup`, `.../cancel`, `.../refund`; `GET/POST /api/delivery-zones`, `PUT /api/delivery-zones/{id}` |
 | 🛵 Driver | `POST /api/driver/runs`, `GET /api/driver/deliveries`, `POST /api/driver/deliveries/{id}/delivered`, `.../return`, `GET /api/driver/runs/{id}`, `POST /api/driver/runs/{id}/end` |
+| 🏥 Wards and admissions | `GET/POST /api/hospital/wards`, `POST /api/hospital/wards/{id}/beds`, `GET /api/hospital/wards/{id}/board`, `POST /api/hospital/admissions`, `GET /api/hospital/admissions/{id}`, `GET /api/hospital/admissions/by-visit`, `POST .../transfer`, `.../discharge` |
+| 📝 Ward orders | `POST /api/hospital/orders`, `GET /api/hospital/orders/verification-queue`, `POST /api/hospital/orders/{id}/verify`, `.../reject`, `.../stop`, `.../doses?kind=Stat\|Prn` |
+| 🧺 Carts and MAR | `GET/POST /api/hospital/wards/{id}/cart`, `GET /api/hospital/wards/{id}/mar`, `POST /api/hospital/doses/{id}/administration`, `POST /api/hospital/doses/returns` |
+| 💰 Patient charges | `GET /api/hospital/admissions/{id}/bill`, `GET .../bill/export`, `GET .../discharge-summary` |
 | 🔗 Webhooks | `POST /api/webhooks/whatsapp/{tenantId}`, `POST /api/webhooks/online-payment` (shared-secret header) |
 | 🛡️ Privacy | `GET /api/customers/{id}/data-export`, `POST /api/customers/{id}/anonymise` |
 | 🔐 Controlled register | `GET /api/controlled-register`, `GET /api/controlled-register/export`, `GET /api/controlled-register/monthly-summary`, `GET /api/controlled-register/status`, `POST /api/controlled-register/balance-checks`, `POST /api/controlled-register/{entryId}/corrections` |
@@ -512,7 +555,7 @@ WhatsApp/SMS queue every minute.
 | 8.10 | Insurance | 🟡 Core built |
 | 8.11 | Customers & loyalty | 🟡 Core built |
 | 8.12 | Online orders | 🟡 Core built |
-| 8.13 | Hospital | ⚪ Not started |
+| 8.13 | Hospital | 🟡 Core built |
 | 8.14 | Reports | ⚪ Not started |
 | 8.15 | AI | ⚪ Not started |
 | 8.16 | Integrations | ⚪ Not started |
@@ -536,6 +579,7 @@ WhatsApp/SMS queue every minute.
 | 8.10 Insurance | INS-01, INS-02, INS-03, INS-04, INS-05, INS-08, INS-09; BR-INS-1, 2, 3; AC-INS-1 |
 | 8.11 Customers & loyalty | CRM-01, CRM-02, CRM-03, CRM-04, CRM-06, CRM-07, CRM-08; BR-CRM-1, 2, 3; AC-CRM-1 |
 | 8.12 Online orders | ONL-04, ONL-05, ONL-06, ONL-08, ONL-10, ONL-11; BR-ONL-1, 3; AC-ONL-1 |
+| 8.13 Hospital | HSP-02, HSP-03, HSP-04, HSP-06, HSP-07, HSP-09; BR-HSP-1, 2; AC-HSP-1; US-HSP-2 |
 
 </details>
 
@@ -605,6 +649,13 @@ WhatsApp/SMS queue every minute.
   with online orders (8.12).
 - CRM-07 segments: condition, inactive days, branch and tier; campaigns send immediately (no scheduling)
   and the queue has no per-provider rate limit yet.
+- HSP-01 wards, rooms, beds and admissions are built, with the HIS visit number for an interface; **no
+  HL7 or FHIR listener is written** (an integration engine such as Mirth calls the API). US-HSP-1 orders
+  arrive by the same API; no HIS adapter is connected.
+- HSP-08 the bill is per admission and exports a generic CSV; posting into a specific HIS billing
+  interface or an insurer's claim, and invoicing a self-pay patient at the counter, are not built.
+- Controlled medicines are refused for ward orders in this version: issuing them per dose needs
+  register entries and a ward balance.
 - BR-CTL-1 controlled sales need the logged-in pharmacist and the patient's national ID on the server;
   the offline terminal itself is not built.
 
@@ -616,8 +667,8 @@ WhatsApp/SMS queue every minute.
 <br>
 
 SUB-02, 05, 07-10, 13-18 · USR-05, 06, 08, 09, 13, 14 · POS-06 (always blocks), 08, 11, 12,
-17-21 · INV-03, 10, 11, 13-16 · PUR-02, 05, 08, 09, 11-13 · ACC-01, 02, 08-13 · and the whole of
-8.13 Hospital, 8.14 Reports, 8.15 AI,
+17-21 · INV-03, 10, 11, 13-16 · PUR-02, 05, 08, 09, 11-13 · ACC-01, 02, 08-13 · HSP-05 (ward stock
+requests, floor stock and par levels), HSP-10 (crash carts) · and the whole of 8.14 Reports, 8.15 AI,
 8.16 Integrations.
 
 </details>
@@ -685,6 +736,19 @@ SUB-02, 05, 07-10, 13-18 · USR-05, 06, 08, 09, 13, 14 · POS-06 (always blocks)
 25. **Online roles** (seed): pharmacists, cashiers and branch managers work the inbox; branch managers
     and the owner manage zones; drivers (role DRIVER) see and deliver only their own orders; refunds
     made by hand are recorded by the owner or the accountant.
+26. **A hospital pharmacy counts against the plan's branches**, like a selling branch (it dispenses to
+    wards and outpatients); only warehouses are free. The hospital module as a priced add-on (SUB-09) is
+    not modelled yet.
+27. **Unit price of a dose** = the branch's box price divided by the units in a box, at the time of
+    issue, rounded like a unit sale at the counter. A dose is charged in whole units (half a tablet is
+    one tablet issued).
+28. **STAT verification window** is 60 minutes and the cart covers 24 hours (`BusinessRules.Hospital`).
+    A PRN order's frequency is the shortest interval; PRN and STAT doses are sent one at a time.
+29. **Duplicate-order alert** is Major (needs a reason) when the same medicine is active twice on the
+    stay; a discharge medicine is compared only with the other discharge medicines.
+30. **Hospital roles** (seed): HOSPITAL_PHARMACIST verifies, sends carts and doses, and returns; NURSE
+    admits (without an HIS), enters orders and records the MAR; branch managers admit; the accountant
+    sees and exports bills.
 
 ---
 
@@ -697,7 +761,7 @@ SUB-02, 05, 07-10, 13-18 · USR-05, 06, 08, 09, 13, 14 · POS-06 (always blocks)
 | Check | Result |
 |---|---|
 | Compile | ✅ Warning-free on the .NET 10 SDK with stand-ins for Dapper and Microsoft.Data.SqlClient (the .NET 11 SDK and NuGet were not reachable where this was built) |
-| Behaviour | ✅ 335 checks of the use cases and domain rules pass against in-memory repositories |
+| Behaviour | ✅ 382 checks of the use cases and domain rules pass against in-memory repositories |
 | HTTP | ✅ Run end to end with in-memory repositories: sign-up, login, token, permissions, sale, return, shift report, webhook, background jobs |
 | SQL syntax | ✅ Scripts pass a T-SQL syntax parser; every procedure name and parameter matches its C# call |
 | Build on .NET 11 | ❌ Not done |

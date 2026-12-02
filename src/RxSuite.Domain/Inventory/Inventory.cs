@@ -14,7 +14,9 @@ public enum MovementType : byte
 {
     Purchase = 1, Sale = 2, SaleReturn = 3, Adjustment = 4, TransferOut = 5, TransferIn = 6,
     OrderReservation = 7,  // BR-ONL-3: set aside for a confirmed online order
-    OrderRelease = 8       // put back when the order is cancelled
+    OrderRelease = 8,      // put back when the order is cancelled
+    WardIssue = 9,         // HSP-04: unit doses sent to a ward
+    WardReturn = 10        // HSP-07: unused doses back from the ward
 }
 
 /// <summary>INV-09: reason codes for a stock adjustment.</summary>

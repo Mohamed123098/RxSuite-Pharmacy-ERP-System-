@@ -13,7 +13,8 @@ public enum AlertSeverity : byte { Minor = 1, Moderate = 2, Major = 3, Contraind
 /// <summary>The kinds of check RX-02 and CTL-08 ask for.</summary>
 public enum AlertType : byte
 {
-    DrugInteraction = 1, Allergy = 2, DuplicateTherapy = 3, AgeWarning = 4, MaxDailyDose = 5, ControlledLimit = 6
+    DrugInteraction = 1, Allergy = 2, DuplicateTherapy = 3, AgeWarning = 4, MaxDailyDose = 5, ControlledLimit = 6,
+    DuplicateOrder = 7   // HSP-03: the same medicine ordered twice for an inpatient
 }
 
 #endregion

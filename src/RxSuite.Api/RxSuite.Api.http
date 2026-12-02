@@ -615,3 +615,86 @@ Authorization: Bearer {{token}}
 Content-Type: application/json
 
 { "reason": "The brand on the prescription is out of stock" }
+
+### ================= Hospital inpatient pharmacy (BRD 8.13) =================
+### 60. A ward with its beds in the hospital branch (branch type Hospital)
+POST {{host}}/api/hospital/wards
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "branchId": 3, "code": "MED1", "name": "Medical 1",
+  "beds": [ { "room": "101", "code": "101-A" }, { "room": "101", "code": "101-B" } ] }
+
+### 61. HSP-01 (HL7 A01): admit a patient into a free bed
+POST {{host}}/api/hospital/admissions
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "branchId": 3, "patientId": 1, "mrn": "MRN-1001", "wardId": 1, "bedId": 1, "payer": "SelfPay", "externalId": "V-77" }
+
+### 62. HSP-02: paracetamol 1 tablet by mouth every 8 hours
+POST {{host}}/api/hospital/orders
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "admissionId": 1, "itemId": 1, "doseUnits": 1, "route": "Oral", "frequencyHours": 8, "prescriberId": 1 }
+
+### 63. HSP-03: the pharmacist's queue (alerts, overdue STAT first), then verify
+GET {{host}}/api/hospital/orders/verification-queue?branchId=3
+Authorization: Bearer {{token}}
+
+###
+POST {{host}}/api/hospital/orders/1/verify
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "overrides": [] }
+
+### 64. AC-HSP-1: the 24-hour cart list (3 doses with labels), then send it
+GET {{host}}/api/hospital/wards/1/cart?fromUtc=2026-12-02T06:00:00Z
+Authorization: Bearer {{token}}
+
+###
+POST {{host}}/api/hospital/wards/1/cart
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "fromUtc": "2026-12-02T06:00:00Z" }
+
+### 65. BR-HSP-1: a STAT dose leaves before verification
+POST {{host}}/api/hospital/orders/2/doses?kind=Stat
+Authorization: Bearer {{token}}
+
+### 66. HSP-06 (US-HSP-2): the nurse records a dose; the ward's MAR
+POST {{host}}/api/hospital/doses/1/administration
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "status": "Held", "reason": "Nil by mouth for endoscopy" }
+
+###
+GET {{host}}/api/hospital/wards/1/mar?fromUtc=2026-12-02T00:00:00Z&toUtc=2026-12-03T00:00:00Z
+Authorization: Bearer {{token}}
+
+### 67. HSP-07: unused doses back to the pharmacy (credited)
+POST {{host}}/api/hospital/doses/returns
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "doseIds": [2, 3], "resaleable": true }
+
+### 68. BR-HSP-2 / HSP-08: the bill (issued - returned) and its CSV for the HIS
+GET {{host}}/api/hospital/admissions/1/bill
+Authorization: Bearer {{token}}
+
+###
+GET {{host}}/api/hospital/admissions/1/bill/export
+Authorization: Bearer {{token}}
+
+### 69. HL7 A03 discharge, then the discharge print (HSP-09)
+POST {{host}}/api/hospital/admissions/1/discharge
+Authorization: Bearer {{token}}
+
+###
+GET {{host}}/api/hospital/admissions/1/discharge-summary
+Authorization: Bearer {{token}}

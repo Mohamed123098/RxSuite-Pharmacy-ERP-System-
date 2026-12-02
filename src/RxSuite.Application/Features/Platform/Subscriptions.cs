@@ -48,7 +48,7 @@ internal sealed class GetSubscriptionHandler(
             subscription.StatusOn(clock.Today, rules.Subscription.GraceDays), subscription.IsTrial,
             subscription.BillingCycle, subscription.RenewalDate, subscription.Price,
             subscription.MaxBranches(rules.Subscription),
-            branches.Count(b => b is { IsActive: true, Type: BranchType.Branch }),
+            branches.Count(b => b.CountsAgainstPlan),
             subscription.MaxUsers(plan, rules.Subscription), await users.CountActiveAsync(ct));
     }
 }

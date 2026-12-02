@@ -52,6 +52,12 @@ public static class Permissions
     public const string DeliveryZones = "online.zones";          // ONL-06: zones, fees, minimum, time
     public const string OnlineDeliver = "online.deliver";        // ONL-07/08: the driver's deliveries and cash
     public const string OnlineRefunds = "online.refunds";        // BR-ONL-2: record refunds made outside the gateway
+    public const string HospitalAdmissions = "hospital.admissions"; // HSP-01: wards, beds, admit, transfer, discharge
+    public const string HospitalOrders = "hospital.orders";      // HSP-02: enter medication orders
+    public const string HospitalVerify = "hospital.verify";      // HSP-03: verify or reject orders (pharmacist)
+    public const string HospitalDispense = "hospital.dispense";  // HSP-04/07: carts, STAT and PRN doses, returns
+    public const string HospitalMar = "hospital.mar";            // HSP-06: record doses given, held or refused
+    public const string HospitalBilling = "hospital.billing";    // HSP-08: the patient's medicine bill
 }
 
 #endregion

@@ -66,6 +66,8 @@ public static class Errors
 
     public static readonly Error PharmacistOnly = Error.Forbidden("Controlled.PharmacistOnly",
         "Only a logged-in pharmacist with a valid licence can do this (CTL-02).");
+    public static readonly Error PharmacistRequired = Error.Forbidden("Hospital.PharmacistRequired",
+        "Orders are verified by a pharmacist with a valid licence (HSP-03).");
     public static Error PrescriptionRequired(string itemName) => Error.Conflict("Rx.PrescriptionRequired",
         $"{itemName} needs a recorded prescription before it can be dispensed.");
     public static Error OverrideRequired(IEnumerable<string> alertCodes) => Error.Conflict("Clinical.OverrideRequired",

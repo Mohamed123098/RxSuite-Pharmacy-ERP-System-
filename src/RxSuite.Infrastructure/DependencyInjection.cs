@@ -64,6 +64,7 @@ public static class DependencyInjection
         services.AddScoped<IMessagingRepository, MessagingRepository>();
         services.AddScoped<IDeliveryZoneRepository, DeliveryZoneRepository>();
         services.AddScoped<IOnlineOrderRepository, OnlineOrderRepository>();
+        services.AddScoped<IHospitalRepository, HospitalRepository>();
     }
 
     #endregion

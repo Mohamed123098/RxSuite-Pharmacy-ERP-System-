@@ -14,7 +14,7 @@ public enum TenantStatus : byte { Trial = 1, Active = 2, Grace = 3, ReadOnly = 4
 
 public enum BillingCycle : byte { Monthly = 1, Yearly = 2 }
 
-public enum BranchType : byte { Branch = 1, Warehouse = 2 }
+public enum BranchType : byte { Branch = 1, Warehouse = 2, Hospital = 3 }  // 3: an inpatient pharmacy with wards (BRD 8.13)
 
 #endregion
 
@@ -173,7 +173,7 @@ public sealed class Subscription : TenantEntity<int>
 
 #region Branch
 
-/// <summary>A selling branch or a warehouse of a tenant (MBR-01). Stock is tracked per branch.</summary>
+/// <summary>A selling branch, a warehouse or a hospital pharmacy of a tenant (MBR-01). Stock is tracked per branch.</summary>
 public sealed class Branch : TenantEntity<int>
 {
     public string NameEn { get; private set; } = string.Empty;
@@ -181,6 +181,12 @@ public sealed class Branch : TenantEntity<int>
     public BranchType Type { get; private set; }
     public string Address { get; private set; } = string.Empty;
     public bool IsActive { get; private set; }
+
+    /// <summary>
+    /// BR-SUB-2: branches that dispense count against the plan; warehouses are free. A hospital pharmacy
+    /// dispenses (to wards and to outpatients), so it counts like a branch.
+    /// </summary>
+    public bool CountsAgainstPlan => IsActive && Type != BranchType.Warehouse;
 
     private Branch() { }
 

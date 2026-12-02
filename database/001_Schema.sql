@@ -66,7 +66,7 @@ CREATE TABLE dbo.Branches
     TenantId INT           NOT NULL CONSTRAINT FK_Branches_Tenants REFERENCES dbo.Tenants (Id),
     NameEn   NVARCHAR(100) NOT NULL,
     NameAr   NVARCHAR(100) NOT NULL,
-    Type     TINYINT       NOT NULL,  -- 1 Branch, 2 Warehouse
+    Type     TINYINT       NOT NULL,  -- 1 Branch, 2 Warehouse, 3 Hospital (BRD 8.13)
     Address  NVARCHAR(300) NOT NULL,
     IsActive BIT           NOT NULL CONSTRAINT DF_Branches_IsActive DEFAULT (1)
 );
@@ -266,7 +266,7 @@ CREATE TABLE dbo.StockMovements
     ItemId       INT           NOT NULL,
     Quantity     INT           NOT NULL,  -- signed: + in, - out
     Type         TINYINT       NOT NULL,  -- 1 Purchase, 2 Sale, 3 SaleReturn, 4 Adjustment, 5 TransferOut, 6 TransferIn,
-                                          -- 7 OrderReservation, 8 OrderRelease (BR-ONL-3)
+                                          -- 7 OrderReservation, 8 OrderRelease (BR-ONL-3), 9 WardIssue, 10 WardReturn (BRD 8.13)
     DocumentType NVARCHAR(30)  NOT NULL,
     DocumentId   BIGINT        NOT NULL,
     Reason       NVARCHAR(300) NULL,
@@ -1224,4 +1224,127 @@ CREATE TABLE dbo.OnlineOrderHistory
     Note     NVARCHAR(300) NULL
 );
 CREATE INDEX IX_OnlineOrderHistory_Order ON dbo.OnlineOrderHistory (OrderId, Id);
+-- #endregion
+
+-- #region Hospital inpatient pharmacy (BRD 8.13)
+-- HSP-01: wards of a hospital branch (Branches.Type = 3) and their beds.
+CREATE TABLE dbo.Wards
+(
+    Id       INT IDENTITY(1,1) NOT NULL CONSTRAINT PK_Wards PRIMARY KEY,
+    TenantId INT           NOT NULL,
+    BranchId INT           NOT NULL CONSTRAINT FK_Wards_Branches REFERENCES dbo.Branches (Id),
+    Code     NVARCHAR(20)  NOT NULL,
+    Name     NVARCHAR(100) NOT NULL,
+    IsActive BIT           NOT NULL,
+    CONSTRAINT UQ_Wards_Code UNIQUE (TenantId, BranchId, Code)
+);
+
+CREATE TABLE dbo.WardBeds
+(
+    Id       INT IDENTITY(1,1) NOT NULL CONSTRAINT PK_WardBeds PRIMARY KEY,
+    TenantId INT          NOT NULL,
+    WardId   INT          NOT NULL CONSTRAINT FK_WardBeds_Wards REFERENCES dbo.Wards (Id),
+    Room     NVARCHAR(20) NOT NULL,
+    Code     NVARCHAR(20) NOT NULL,
+    CONSTRAINT UQ_WardBeds_Code UNIQUE (WardId, Code)
+);
+
+-- Key data "Admission".
+CREATE TABLE dbo.Admissions
+(
+    Id              INT IDENTITY(1,1) NOT NULL CONSTRAINT PK_Admissions PRIMARY KEY,
+    TenantId        INT           NOT NULL,
+    PatientId       INT           NOT NULL CONSTRAINT FK_Admissions_Patients REFERENCES dbo.Patients (Id),
+    BranchId        INT           NOT NULL CONSTRAINT FK_Admissions_Branches REFERENCES dbo.Branches (Id),
+    Mrn             NVARCHAR(30)  NOT NULL,
+    WardId          INT           NOT NULL CONSTRAINT FK_Admissions_Wards REFERENCES dbo.Wards (Id),
+    BedId           INT           NOT NULL CONSTRAINT FK_Admissions_Beds REFERENCES dbo.WardBeds (Id),
+    AdmittedAtUtc   DATETIME2(0)  NOT NULL,
+    DischargedAtUtc DATETIME2(0)  NULL,
+    Status          TINYINT       NOT NULL,  -- 1 Admitted, 2 Discharged
+    Payer           TINYINT       NOT NULL,  -- 1 SelfPay, 2 Insurance, 3 HisAccount
+    InsuranceCardId INT           NULL CONSTRAINT FK_Admissions_Cards REFERENCES dbo.InsuranceCards (Id),
+    PayerReference  NVARCHAR(100) NULL,
+    ExternalId      NVARCHAR(50)  NULL       -- the HIS visit number (HL7 PV1-19)
+);
+-- One patient per bed, one stay per patient at a time, and one admission per HIS visit.
+CREATE UNIQUE INDEX UX_Admissions_Bed ON dbo.Admissions (BedId) WHERE Status = 1;
+CREATE UNIQUE INDEX UX_Admissions_Patient ON dbo.Admissions (TenantId, PatientId) WHERE Status = 1;
+CREATE UNIQUE INDEX UX_Admissions_External ON dbo.Admissions (TenantId, BranchId, ExternalId) WHERE ExternalId IS NOT NULL;
+CREATE INDEX IX_Admissions_Ward ON dbo.Admissions (TenantId, WardId, Status);
+
+-- Key data "Medication order".
+CREATE TABLE dbo.MedicationOrders
+(
+    Id                    INT IDENTITY(1,1) NOT NULL CONSTRAINT PK_MedicationOrders PRIMARY KEY,
+    TenantId              INT           NOT NULL,
+    AdmissionId           INT           NOT NULL CONSTRAINT FK_MedicationOrders_Admissions REFERENCES dbo.Admissions (Id),
+    BranchId              INT           NOT NULL,
+    PatientId             INT           NOT NULL,
+    ItemId                INT           NOT NULL CONSTRAINT FK_MedicationOrders_Items REFERENCES dbo.Items (Id),
+    ItemName              NVARCHAR(200) NOT NULL,
+    DoseUnits             DECIMAL(9,3)  NOT NULL CONSTRAINT CK_MedicationOrders_Dose CHECK (DoseUnits > 0),
+    Route                 TINYINT       NOT NULL,
+    FrequencyHours        INT           NULL CONSTRAINT CK_MedicationOrders_Frequency CHECK (FrequencyHours BETWEEN 1 AND 72),
+    IsStat                BIT           NOT NULL,
+    IsPrn                 BIT           NOT NULL,
+    IsDischargeMedication BIT           NOT NULL,
+    StartAtUtc            DATETIME2(0)  NOT NULL,
+    StopAtUtc             DATETIME2(0)  NULL,
+    PrescriberId          INT           NULL CONSTRAINT FK_MedicationOrders_Prescribers REFERENCES dbo.Prescribers (Id),
+    PrescriberName        NVARCHAR(150) NOT NULL,
+    Instructions          NVARCHAR(300) NULL,
+    Status                TINYINT       NOT NULL,  -- 1 PendingVerification, 2 Verified, 3 Rejected, 4 Stopped
+    EnteredBy             INT           NOT NULL CONSTRAINT FK_MedicationOrders_EnteredBy REFERENCES dbo.Users (Id),
+    EnteredAtUtc          DATETIME2(0)  NOT NULL,
+    VerifiedBy            INT           NULL CONSTRAINT FK_MedicationOrders_VerifiedBy REFERENCES dbo.Users (Id),
+    VerifiedAtUtc         DATETIME2(0)  NULL,
+    RejectionReason       NVARCHAR(300) NULL
+);
+CREATE INDEX IX_MedicationOrders_Admission ON dbo.MedicationOrders (TenantId, AdmissionId, Status);
+CREATE INDEX IX_MedicationOrders_Pending ON dbo.MedicationOrders (TenantId, BranchId, EnteredAtUtc) WHERE Status = 1;
+
+-- HSP-03 / BR-RX-2: the pharmacist's reason for each major alert overridden at verification.
+CREATE TABLE dbo.MedicationOrderOverrides
+(
+    OrderId   INT           NOT NULL CONSTRAINT FK_MedicationOrderOverrides_Orders REFERENCES dbo.MedicationOrders (Id),
+    TenantId  INT           NOT NULL,
+    AlertCode NVARCHAR(100) NOT NULL,
+    Reason    NVARCHAR(300) NOT NULL,
+    CONSTRAINT PK_MedicationOrderOverrides PRIMARY KEY (OrderId, AlertCode)
+);
+
+-- Key data "Administration": one unit dose, from the cart to the MAR (or back to the pharmacy).
+CREATE TABLE dbo.Doses
+(
+    Id                BIGINT IDENTITY(1,1) NOT NULL CONSTRAINT PK_Doses PRIMARY KEY,
+    TenantId          INT           NOT NULL,
+    OrderId           INT           NOT NULL CONSTRAINT FK_Doses_Orders REFERENCES dbo.MedicationOrders (Id),
+    AdmissionId       INT           NOT NULL CONSTRAINT FK_Doses_Admissions REFERENCES dbo.Admissions (Id),
+    BranchId          INT           NOT NULL,
+    ItemId            INT           NOT NULL,
+    ScheduledAtUtc    DATETIME2(0)  NOT NULL,
+    Quantity          INT           NOT NULL CONSTRAINT CK_Doses_Quantity CHECK (Quantity > 0),
+    UnitPrice         DECIMAL(18,4) NOT NULL,
+    Status            TINYINT       NOT NULL,  -- 1 Issued, 2 Given, 3 Held, 4 Refused, 5 Returned
+    IssuedBy          INT           NOT NULL CONSTRAINT FK_Doses_IssuedBy REFERENCES dbo.Users (Id),
+    IssuedAtUtc       DATETIME2(0)  NOT NULL,
+    RecordedBy        INT           NULL CONSTRAINT FK_Doses_RecordedBy REFERENCES dbo.Users (Id),
+    AdministeredAtUtc DATETIME2(0)  NULL,
+    Reason            NVARCHAR(300) NULL,
+    ReturnedAtUtc     DATETIME2(0)  NULL,
+    CONSTRAINT UQ_Doses_Time UNIQUE (OrderId, ScheduledAtUtc)   -- a dose time is never issued twice
+);
+CREATE INDEX IX_Doses_Admission ON dbo.Doses (TenantId, AdmissionId, Status);
+CREATE INDEX IX_Doses_Scheduled ON dbo.Doses (TenantId, ScheduledAtUtc);
+
+CREATE TABLE dbo.DoseAllocations
+(
+    DoseId   BIGINT        NOT NULL CONSTRAINT FK_DoseAllocations_Doses REFERENCES dbo.Doses (Id),
+    BatchId  INT           NOT NULL CONSTRAINT FK_DoseAllocations_Batches REFERENCES dbo.Batches (Id),
+    TenantId INT           NOT NULL,
+    Quantity INT           NOT NULL,
+    UnitCost DECIMAL(18,6) NOT NULL,
+    CONSTRAINT PK_DoseAllocations PRIMARY KEY (DoseId, BatchId)
+);
 -- #endregion

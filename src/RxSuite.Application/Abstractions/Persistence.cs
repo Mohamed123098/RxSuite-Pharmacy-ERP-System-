@@ -24,6 +24,8 @@ using RxSuite.Application.Features.Customers;
 using RxSuite.Domain.Customers;
 using RxSuite.Application.Features.Online;
 using RxSuite.Domain.Online;
+using RxSuite.Application.Features.Hospital;
+using RxSuite.Domain.Hospital;
 
 namespace RxSuite.Application.Abstractions;
 
@@ -537,6 +539,70 @@ public interface IOnlineOrderRepository
     /// <summary>BR-ONL-3: reserves or releases stock (signed movements). False, changing nothing, when a batch would go below zero.</summary>
     Task<bool> ApplyStockMovementsAsync(int tenantId, int userId, int branchId, IEnumerable<RxSuite.Domain.Inventory.StockMovement> movements,
         CancellationToken ct);
+
+    #endregion
+}
+
+#endregion
+
+#region Hospital inpatient pharmacy (BRD 8.13)
+
+public interface IHospitalRepository
+{
+    #region Wards and admissions (HSP-01)
+
+    Task<int> AddWardAsync(Ward ward, CancellationToken ct);
+    Task<Ward?> GetWardAsync(int wardId, CancellationToken ct);
+
+    /// <summary>Saves the ward's new beds (those without an Id) and gives them their Ids.</summary>
+    Task AddBedsAsync(Ward ward, IReadOnlyList<Bed> beds, CancellationToken ct);
+    Task<IReadOnlyList<Ward>> GetWardsAsync(int branchId, CancellationToken ct);
+
+    /// <summary>HSP-01 ward/bed board: every bed of the ward and who is in it.</summary>
+    Task<IReadOnlyList<BedBoardRow>> GetWardBoardAsync(int wardId, CancellationToken ct);
+
+    Task<int> AddAdmissionAsync(Admission admission, CancellationToken ct);
+    Task<Admission?> GetAdmissionAsync(int admissionId, CancellationToken ct);
+    Task UpdateAdmissionAsync(Admission admission, CancellationToken ct);
+    Task<int?> GetAdmissionIdByExternalIdAsync(int branchId, string externalId, CancellationToken ct);
+
+    /// <summary>The patient's current stay in any hospital of the tenant, if any.</summary>
+    Task<int?> GetOpenAdmissionIdAsync(int patientId, CancellationToken ct);
+    Task<bool> IsBedTakenAsync(int bedId, int? exceptAdmissionId, CancellationToken ct);
+
+    #endregion
+
+    #region Orders (HSP-02, HSP-03)
+
+    Task<int> AddOrderAsync(MedicationOrder order, CancellationToken ct);
+    Task<MedicationOrder?> GetOrderAsync(int orderId, CancellationToken ct);
+    Task UpdateOrderAsync(MedicationOrder order, CancellationToken ct);
+    Task<IReadOnlyList<MedicationOrder>> GetOrdersAsync(int admissionId, CancellationToken ct);
+
+    /// <summary>Orders waiting for a pharmacist in a hospital branch, oldest first.</summary>
+    Task<IReadOnlyList<MedicationOrder>> GetPendingOrdersAsync(int branchId, CancellationToken ct);
+
+    /// <summary>Verified scheduled orders of the patients now in the ward.</summary>
+    Task<IReadOnlyList<MedicationOrder>> GetWardOrdersAsync(int wardId, CancellationToken ct);
+
+    #endregion
+
+    #region Doses (HSP-04, HSP-06, HSP-07)
+
+    Task AddDosesAsync(IReadOnlyList<Dose> doses, CancellationToken ct);
+    Task<IReadOnlyList<Dose>> GetDosesAsync(IEnumerable<long> doseIds, CancellationToken ct);
+    Task UpdateDosesAsync(IEnumerable<Dose> doses, CancellationToken ct);
+    Task<int> CountDosesAsync(int orderId, CancellationToken ct);
+
+    /// <summary>Dose times already issued for these orders in the window (so a cart is never prepared twice).</summary>
+    Task<IReadOnlyList<(int OrderId, DateTime ScheduledAtUtc)>> GetIssuedTimesAsync(IEnumerable<int> orderIds, DateTime fromUtc, DateTime toUtc,
+        CancellationToken ct);
+
+    /// <summary>HSP-06: the ward's doses scheduled in the window, with patient and bed.</summary>
+    Task<IReadOnlyList<MarRow>> GetMarAsync(int wardId, DateTime fromUtc, DateTime toUtc, CancellationToken ct);
+
+    /// <summary>HSP-08 / BR-HSP-2: per item, doses issued and returned, and the amount charged.</summary>
+    Task<IReadOnlyList<BillLine>> GetBillAsync(int admissionId, CancellationToken ct);
 
     #endregion
 }

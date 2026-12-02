@@ -19,6 +19,7 @@ public sealed class BusinessRules
     public ControlledRules Controlled { get; init; } = new();
     public CustomerRules Customers { get; init; } = new();
     public OnlineRules Online { get; init; } = new();
+    public HospitalRules Hospital { get; init; } = new();
 }
 
 #region Subscription (BRD 8.1)
@@ -169,6 +170,16 @@ public sealed class OnlineRules
 
     /// <summary>Most prescription images on one order.</summary>
     public int MaxRxImages { get; init; } = 5;
+}
+
+/// <summary>BRD 8.13 hospital inpatient pharmacy.</summary>
+public sealed class HospitalRules
+{
+    /// <summary>BR-HSP-1: a STAT order issued before verification must be verified within this many minutes.</summary>
+    public int StatVerificationMinutes { get; init; } = 60;
+
+    /// <summary>HSP-04: the hours a ward cart covers.</summary>
+    public int CartHours { get; init; } = 24;
 }
 
 #endregion

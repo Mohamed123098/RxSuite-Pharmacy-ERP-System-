@@ -43,6 +43,8 @@ JOIN (VALUES
     (N'OWNER', N'loyalty.manage'), (N'OWNER', N'credit.manage'), (N'OWNER', N'credit.collect'),
     (N'OWNER', N'campaigns.manage'), (N'OWNER', N'privacy.requests'),
     (N'OWNER', N'online.orders'), (N'OWNER', N'online.zones'), (N'OWNER', N'online.refunds'),
+    (N'OWNER', N'hospital.admissions'), (N'OWNER', N'hospital.orders'), (N'OWNER', N'hospital.verify'),
+    (N'OWNER', N'hospital.dispense'), (N'OWNER', N'hospital.mar'), (N'OWNER', N'hospital.billing'),
     -- Branch manager
     (N'BRANCH_MANAGER', N'pos.sell'), (N'BRANCH_MANAGER', N'pos.override'), (N'BRANCH_MANAGER', N'pos.return'),
     (N'BRANCH_MANAGER', N'inventory.view'), (N'BRANCH_MANAGER', N'items.manage'), (N'BRANCH_MANAGER', N'prices.change'),
@@ -53,7 +55,7 @@ JOIN (VALUES
     (N'BRANCH_MANAGER', N'reports.branches'), (N'BRANCH_MANAGER', N'insurance.cards'),
     (N'BRANCH_MANAGER', N'customers.view'), (N'BRANCH_MANAGER', N'customers.manage'), (N'BRANCH_MANAGER', N'credit.manage'),
     (N'BRANCH_MANAGER', N'credit.collect'), (N'BRANCH_MANAGER', N'campaigns.manage'),
-    (N'BRANCH_MANAGER', N'online.orders'), (N'BRANCH_MANAGER', N'online.zones'),
+    (N'BRANCH_MANAGER', N'online.orders'), (N'BRANCH_MANAGER', N'online.zones'), (N'BRANCH_MANAGER', N'hospital.admissions'),
     -- Pharmacist
     (N'PHARMACIST', N'pos.sell'), (N'PHARMACIST', N'pos.return'), (N'PHARMACIST', N'rx.dispense'),
     (N'PHARMACIST', N'inventory.view'), (N'PHARMACIST', N'purchasing.create'), (N'PHARMACIST', N'purchasing.receive'),
@@ -75,10 +77,14 @@ JOIN (VALUES
     -- Accountant
     (N'ACCOUNTANT', N'eta.manage'), (N'ACCOUNTANT', N'inventory.view'), (N'ACCOUNTANT', N'audit.view'), (N'ACCOUNTANT', N'reports.branches'), (N'ACCOUNTANT', N'insurance.manage'), (N'ACCOUNTANT', N'insurance.claims'), (N'ACCOUNTANT', N'insurance.cards'),
     (N'ACCOUNTANT', N'customers.view'), (N'ACCOUNTANT', N'credit.manage'), (N'ACCOUNTANT', N'credit.collect'),
-    (N'ACCOUNTANT', N'online.refunds'),
+    (N'ACCOUNTANT', N'online.refunds'), (N'ACCOUNTANT', N'hospital.billing'),
     -- Hospital pharmacist (its own module is not built yet)
     (N'HOSPITAL_PHARMACIST', N'rx.dispense'), (N'HOSPITAL_PHARMACIST', N'inventory.view'),
-    (N'HOSPITAL_PHARMACIST', N'purchasing.receive')
+    (N'HOSPITAL_PHARMACIST', N'purchasing.receive'), (N'HOSPITAL_PHARMACIST', N'hospital.orders'),
+    (N'HOSPITAL_PHARMACIST', N'hospital.verify'), (N'HOSPITAL_PHARMACIST', N'hospital.dispense'),
+    (N'HOSPITAL_PHARMACIST', N'customers.health'),
+    -- Nurse (BRD 8.13): admissions desk without an HIS, orders transcribed from the doctor, the MAR
+    (N'NURSE', N'hospital.admissions'), (N'NURSE', N'hospital.orders'), (N'NURSE', N'hospital.mar')
 ) AS p (RoleCode, Permission) ON p.RoleCode = r.Code;
 -- #endregion
 

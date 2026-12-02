@@ -58,20 +58,23 @@ internal sealed class SearchDrugsHandler(IDrugRepository drugs) : IRequestHandle
 /// </summary>
 public interface IClinicalCheckService
 {
+    /// <param name="alsoTakingItemIds">Medicines the patient is on that the dispensing history does not show
+    /// (an inpatient's other active orders, BRD 8.13).</param>
     Task<IReadOnlyList<ClinicalAlert>> CheckAsync(Patient? patient, IReadOnlyList<ItemToCheck> items,
-        int? exceptPrescriptionId, CancellationToken ct);
+        int? exceptPrescriptionId, CancellationToken ct, IReadOnlyCollection<int>? alsoTakingItemIds = null);
 }
 
 internal sealed class ClinicalCheckService(IDrugRepository drugs, IPatientRepository patients, IClock clock,
     BusinessRules rules) : IClinicalCheckService
 {
     public async Task<IReadOnlyList<ClinicalAlert>> CheckAsync(Patient? patient, IReadOnlyList<ItemToCheck> items,
-        int? exceptPrescriptionId, CancellationToken ct)
+        int? exceptPrescriptionId, CancellationToken ct, IReadOnlyCollection<int>? alsoTakingItemIds = null)
     {
-        IReadOnlyList<int> current = patient is null
+        IReadOnlyList<int> history = patient is null
             ? []
             : await patients.GetCurrentMedicationItemIdsAsync(patient.Id,
                 clock.UtcNow.AddDays(-rules.Clinical.CurrentMedicationDays), exceptPrescriptionId, ct);
+        IReadOnlyList<int> current = history.Concat(alsoTakingItemIds ?? []).Distinct().ToList();
 
         var profiles = (await drugs.GetClinicalProfilesAsync(items.Select(i => i.ItemId).Concat(current).Distinct(), ct))
             .ToDictionary(p => p.ItemId);
