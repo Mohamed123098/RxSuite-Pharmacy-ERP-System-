@@ -58,6 +58,11 @@ public static class Permissions
     public const string HospitalDispense = "hospital.dispense";  // HSP-04/07: carts, STAT and PRN doses, returns
     public const string HospitalMar = "hospital.mar";            // HSP-06: record doses given, held or refused
     public const string HospitalBilling = "hospital.billing";    // HSP-08: the patient's medicine bill
+    public const string ReportsDashboard = "reports.dashboard";  // REP-01/02: the owner's dashboard
+    public const string ReportsSales = "reports.sales";          // REP-03: sales, takings, returns, discounts
+    public const string ReportsInventory = "reports.inventory";  // REP-04: stock value, expiry, dead and slow stock, adjustments
+    public const string ReportsPurchasing = "reports.purchasing"; // REP-05: purchases, price changes, bonus, supplier ageing
+    public const string ReportsSchedule = "reports.schedule";    // REP-08: reports sent on a schedule
 }
 
 #endregion

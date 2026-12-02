@@ -2,6 +2,7 @@ using RxSuite.Application.Abstractions;
 using RxSuite.Application.Features.Customers;
 using RxSuite.Application.Features.Inventory;
 using RxSuite.Application.Features.Platform;
+using RxSuite.Application.Features.Reports;
 using RxSuite.Application.Features.Tax;
 
 namespace RxSuite.Api.BackgroundJobs;
@@ -88,8 +89,9 @@ internal sealed class EtaSubmissionService(IServiceScopeFactory scopes, ILogger<
 #region Customer messages
 
 /// <summary>
-/// Every minute: due refill reminders become messages (CRM-05, AC-CRM-1), and queued messages are
-/// sent within the allowed Cairo hours. Without a provider the messages wait in the queue.
+/// Every minute: due refill reminders become messages (CRM-05, AC-CRM-1), due report schedules become
+/// messages to staff (REP-08, AC-REP-1), then the queue is sent: customer messages within the allowed
+/// Cairo hours, reports at any hour. Without a provider the messages wait in the queue.
 /// </summary>
 internal sealed class CustomerMessagingService(IServiceScopeFactory scopes, ILogger<CustomerMessagingService> logger)
     : PeriodicJob(scopes, logger, TimeSpan.FromMinutes(1))
@@ -97,6 +99,7 @@ internal sealed class CustomerMessagingService(IServiceScopeFactory scopes, ILog
     protected override async Task RunAsync(IDispatcher dispatcher, CancellationToken ct)
     {
         await dispatcher.SendAsync(new QueueDueRefillRemindersCommand(), ct);
+        await dispatcher.SendAsync(new RunDueReportSchedulesCommand(), ct);
         await dispatcher.SendAsync(new SendQueuedMessagesCommand(), ct);
     }
 }

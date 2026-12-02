@@ -41,8 +41,8 @@ the front end.
 This build is the **core slice** the BRD's delivery plan puts first (months 1-6), plus
 **prescriptions with clinical checks (8.6)**, the **digital controlled-drugs register (8.7)** and
 **multi-branch transfers with HQ views (8.8)**, **insurance with monthly claims (8.10)**, **customers, loyalty
-and credit accounts (8.11)**, **online orders with delivery (8.12)** and the **hospital inpatient pharmacy
-(8.13)**. The section
+and credit accounts (8.11)**, **online orders with delivery (8.12)**, the **hospital inpatient pharmacy
+(8.13)** and **reports with the owner's dashboard (8.14)**. The section
 [BRD coverage](#-brd-coverage) lists exactly what is built, what is partial and what is not started.
 
 <table>
@@ -425,6 +425,49 @@ flowchart LR
 - **Discharge** stops the ward orders and keeps the discharge medicines for the print in English and
   Arabic with the allergies (HSP-09).
 
+### Reports and the owner's dashboard (BRD 8.14)
+
+```mermaid
+flowchart LR
+    U["👤 User"] -->|branches they may see<br/>BR-REP-1| SCOPE{"🔒 Branch scope"}
+    SCOPE --> DASH["📱 Dashboard<br/>today · month · by hour<br/>top 10 · branches · alerts"]
+    SCOPE --> LIB["📚 Report library<br/>13 reports + linked ones"]
+    LIB --> VIEW["👀 Viewer (JSON)"]
+    LIB --> XLS["📗 Excel (RTL, Arabic)<br/>📄 CSV"]
+    SALE["🧾 Sale"] -->|batch cost kept<br/>BR-REP-2| FACTS[("Sales facts<br/>net − cost = profit")]
+    FACTS --> DASH
+    FACTS --> LIB
+    JOB["⏰ Every minute"] -->|due schedules| SUM["📊 Summary of yesterday<br/>+ alerts"]
+    SUM -->|WhatsApp / SMS, any hour| OWNER["📲 Owner 08:00<br/>(AC-REP-1)"]
+```
+
+- **The dashboard** (REP-01, REP-02) comes in one call for a phone: today and the month so far (sales,
+  returns, net sales without VAT, gross profit and margin, receipts, average basket), sales by Cairo hour,
+  the top 10 items, the branches side by side, and the alerts — stock value, near-expiry value, items at
+  their reorder level, e-receipts the ETA has not accepted, insurance not yet paid. One branch, or every
+  branch the user may see.
+- **Profit uses the cost at the time of sale** (BR-REP-2): each receipt line now keeps the cost of the
+  batches it took, so a later price change does not rewrite last month's profit. A return gives back its
+  share of that cost.
+- **The library** (REP-03 to REP-05) is one catalogue: sales by item, category, cashier, branch, hour, day
+  or customer (net of returns, with discounts and margin); takings by payment method; returns; discounts;
+  stock on hand at cost and at shelf price; expiry by period; dead stock; slow movers with days of cover;
+  stock adjustments; purchases by supplier, item or branch; purchase price changes; bonus received; and
+  supplier ageing. Each report has its own permission, filters (period, branch, item, supplier, cashier,
+  look-back days) and Arabic and English column titles. Reports owned by other modules (insurance claims
+  and ageing, the controlled register, customer credit, branch comparison, e-receipts) are listed with
+  their address (REP-06).
+- **Every report exports** (REP-07) to an Excel workbook (right-to-left with Arabic headings, real
+  numbers and dates, a totals row, the header frozen) or a CSV that opens in Excel with Arabic intact.
+  Exports are logged.
+- **Branch scope** (BR-REP-1): the application works out the branches a user may see and every query is
+  filtered by them before anything is added up. Supplier ageing covers the whole chain, so only users who
+  see every branch get it.
+- **Scheduled reports** (REP-08, AC-REP-1): a daily, weekly or monthly summary at a Cairo time, by
+  WhatsApp or SMS, to up to 10 mobiles. The message job queues it on time and sends it at once; customer
+  messages still wait for the allowed hours. A run that was missed (server down) runs once, then the
+  schedule moves to its next time.
+
 ---
 
 ## 🧩 Design patterns
@@ -529,6 +572,8 @@ A use case lives in one file with the regions `Command`/`Query`, `Validator`, `H
 | 📝 Ward orders | `POST /api/hospital/orders`, `GET /api/hospital/orders/verification-queue`, `POST /api/hospital/orders/{id}/verify`, `.../reject`, `.../stop`, `.../doses?kind=Stat\|Prn` |
 | 🧺 Carts and MAR | `GET/POST /api/hospital/wards/{id}/cart`, `GET /api/hospital/wards/{id}/mar`, `POST /api/hospital/doses/{id}/administration`, `POST /api/hospital/doses/returns` |
 | 💰 Patient charges | `GET /api/hospital/admissions/{id}/bill`, `GET .../bill/export`, `GET .../discharge-summary` |
+| 📊 Reports | `GET /api/reports/dashboard?branchId=`, `GET /api/reports` (library), `GET /api/reports/{code}?from=&to=&groupBy=&branchId=&itemId=&supplierId=&cashierId=&days=`, `GET /api/reports/{code}/export?format=Xlsx\|Csv&lang=ar\|en` |
+| ⏰ Report schedules | `GET/POST /api/reports/schedules`, `POST /api/reports/schedules/{id}/send-now`, `.../disable` |
 | 🔗 Webhooks | `POST /api/webhooks/whatsapp/{tenantId}`, `POST /api/webhooks/online-payment` (shared-secret header) |
 | 🛡️ Privacy | `GET /api/customers/{id}/data-export`, `POST /api/customers/{id}/anonymise` |
 | 🔐 Controlled register | `GET /api/controlled-register`, `GET /api/controlled-register/export`, `GET /api/controlled-register/monthly-summary`, `GET /api/controlled-register/status`, `POST /api/controlled-register/balance-checks`, `POST /api/controlled-register/{entryId}/corrections` |
@@ -556,7 +601,7 @@ WhatsApp/SMS queue every minute.
 | 8.11 | Customers & loyalty | 🟡 Core built |
 | 8.12 | Online orders | 🟡 Core built |
 | 8.13 | Hospital | 🟡 Core built |
-| 8.14 | Reports | ⚪ Not started |
+| 8.14 | Reports | 🟡 Core built |
 | 8.15 | AI | ⚪ Not started |
 | 8.16 | Integrations | ⚪ Not started |
 
@@ -580,6 +625,7 @@ WhatsApp/SMS queue every minute.
 | 8.11 Customers & loyalty | CRM-01, CRM-02, CRM-03, CRM-04, CRM-06, CRM-07, CRM-08; BR-CRM-1, 2, 3; AC-CRM-1 |
 | 8.12 Online orders | ONL-04, ONL-05, ONL-06, ONL-08, ONL-10, ONL-11; BR-ONL-1, 3; AC-ONL-1 |
 | 8.13 Hospital | HSP-02, HSP-03, HSP-04, HSP-06, HSP-07, HSP-09; BR-HSP-1, 2; AC-HSP-1; US-HSP-2 |
+| 8.14 Reports | REP-01, REP-02, REP-05; BR-REP-1, 2; AC-REP-1; US-REP-2, US-REP-3 |
 
 </details>
 
@@ -656,6 +702,15 @@ WhatsApp/SMS queue every minute.
   interface or an insurer's claim, and invoicing a self-pay patient at the counter, are not built.
 - Controlled medicines are refused for ward orders in this version: issuing them per dose needs
   register entries and a ward balance.
+- REP-03 sales by manufacturer is not there (items have no manufacturer field yet), and there are no
+  voids to report (a receipt is never voided, only returned).
+- REP-04 the stock card is the inventory module's; count variances wait for stock counts (only
+  adjustments are reported).
+- REP-06 links the insurance, controlled-drug and credit reports; the accounting reports (P&L, VAT
+  return, ledgers) wait for 8.9's general ledger.
+- REP-07 exports Excel and CSV; **no PDF** yet. Category is a grouping, not a filter.
+- REP-08 sends by WhatsApp or SMS (no e-mail gateway) and only the summary can be scheduled.
+- REP-10 the dashboard API is one compact call for a phone; the screens are part of the React template.
 - BR-CTL-1 controlled sales need the logged-in pharmacist and the patient's national ID on the server;
   the offline terminal itself is not built.
 
@@ -668,8 +723,8 @@ WhatsApp/SMS queue every minute.
 
 SUB-02, 05, 07-10, 13-18 · USR-05, 06, 08, 09, 13, 14 · POS-06 (always blocks), 08, 11, 12,
 17-21 · INV-03, 10, 11, 13-16 · PUR-02, 05, 08, 09, 11-13 · ACC-01, 02, 08-13 · HSP-05 (ward stock
-requests, floor stock and par levels), HSP-10 (crash carts) · and the whole of 8.14 Reports, 8.15 AI,
-8.16 Integrations.
+requests, floor stock and par levels), HSP-10 (crash carts) · REP-09 (custom report builder) · and the
+whole of 8.15 AI, 8.16 Integrations.
 
 </details>
 
@@ -749,6 +804,18 @@ requests, floor stock and par levels), HSP-10 (crash carts) · and the whole of 
 30. **Hospital roles** (seed): HOSPITAL_PHARMACIST verifies, sends carts and doses, and returns; NURSE
     admits (without an HIS), enters orders and records the MAR; branch managers admit; the accountant
     sees and exports bills.
+31. **Gross profit** = sales without VAT, after returns, minus the cost of the batches sold (each batch
+    keeps its weighted-average unit cost when topped up, and that cost is frozen on the receipt line).
+    Sales from before this version have no cost on their lines, so their profit reads as the whole net.
+32. **Report periods are whole Cairo days**, start and end included; Egypt's summer time is taken from
+    the time-zone database, so 08:00 is 06:00 UTC in winter and 05:00 UTC in summer.
+33. **Reports to staff ignore the customer quiet hours** (the owner chose the time); every other
+    message still waits for 09:00–21:00 Cairo.
+34. **Supplier ageing** lays the supplier's balance over the newest receipts (payments are taken to
+    clear the oldest first), each due its supplier's payment terms after receipt; what is left over is
+    shown as over 90 days.
+35. **Report roles** (seed): owners and branch managers get every report, the dashboard and schedules;
+    accountants every report and the dashboard; pharmacists and inventory clerks the inventory reports.
 
 ---
 
@@ -761,7 +828,7 @@ requests, floor stock and par levels), HSP-10 (crash carts) · and the whole of 
 | Check | Result |
 |---|---|
 | Compile | ✅ Warning-free on the .NET 10 SDK with stand-ins for Dapper and Microsoft.Data.SqlClient (the .NET 11 SDK and NuGet were not reachable where this was built) |
-| Behaviour | ✅ 382 checks of the use cases and domain rules pass against in-memory repositories |
+| Behaviour | ✅ 419 checks of the use cases and domain rules pass against in-memory repositories |
 | HTTP | ✅ Run end to end with in-memory repositories: sign-up, login, token, permissions, sale, return, shift report, webhook, background jobs |
 | SQL syntax | ✅ Scripts pass a T-SQL syntax parser; every procedure name and parameter matches its C# call |
 | Build on .NET 11 | ❌ Not done |

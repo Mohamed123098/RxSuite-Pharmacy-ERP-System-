@@ -253,8 +253,8 @@ internal sealed class MessagingRepository(IDbSession session, ICurrentUser curre
         foreach (var row in ids) messages[row.Ordinal].AssignId(row.Id);
     }
 
-    public Task<IReadOnlyList<OutboundMessage>> GetQueuedMessagesAsync(int max, CancellationToken ct) =>
-        QueryAsync<OutboundMessage>("dbo.usp_OutboundMessage_GetQueued", new { Max = max }, ct);
+    public Task<IReadOnlyList<OutboundMessage>> GetQueuedMessagesAsync(int max, bool staffOnly, CancellationToken ct) =>
+        QueryAsync<OutboundMessage>("dbo.usp_OutboundMessage_GetQueued", new { Max = max, StaffOnly = staffOnly }, ct);
 
     public Task UpdateMessageAsync(OutboundMessage m, CancellationToken ct) =>
         ExecuteAsync("dbo.usp_OutboundMessage_Update", new

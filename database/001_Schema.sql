@@ -435,6 +435,7 @@ CREATE TABLE dbo.SaleLineBatches
     TenantId         INT    NOT NULL,
     Quantity         INT    NOT NULL,
     ReturnedQuantity INT    NOT NULL CONSTRAINT DF_SaleLineBatches_Returned DEFAULT (0),
+    UnitCost         DECIMAL(18,6) NOT NULL CONSTRAINT DF_SaleLineBatches_UnitCost DEFAULT (0),  -- BR-REP-2: cost of one unit when sold
     CONSTRAINT PK_SaleLineBatches PRIMARY KEY (SaleId, LineNumber, BatchId),
     CONSTRAINT FK_SaleLineBatches_Lines FOREIGN KEY (SaleId, LineNumber) REFERENCES dbo.SaleLines (SaleId, LineNumber),
     CONSTRAINT CK_SaleLineBatches_Returned CHECK (ReturnedQuantity <= Quantity)
@@ -1061,11 +1062,11 @@ CREATE TABLE dbo.OutboundMessages
 (
     Id                BIGINT IDENTITY(1,1) NOT NULL CONSTRAINT PK_OutboundMessages PRIMARY KEY,
     TenantId          INT            NOT NULL,
-    PatientId         INT            NOT NULL CONSTRAINT FK_OutboundMessages_Patients REFERENCES dbo.Patients (Id),
+    PatientId         INT            NULL CONSTRAINT FK_OutboundMessages_Patients REFERENCES dbo.Patients (Id),  -- NULL: to staff (REP-08)
     Channel           TINYINT        NOT NULL,  -- 1 WhatsApp, 2 Sms
     Mobile            NVARCHAR(20)   NOT NULL,
     Body              NVARCHAR(1000) NOT NULL,
-    Purpose           TINYINT        NOT NULL,  -- 1 RefillReminder, 2 Campaign
+    Purpose           TINYINT        NOT NULL,  -- 1 RefillReminder, 2 Campaign, 3 OrderUpdate, 4 Report
     ReferenceId       BIGINT         NOT NULL,
     Status            TINYINT        NOT NULL,  -- 1 Queued, 2 Sent, 3 Failed, 4 Cancelled
     Attempts          INT            NOT NULL CONSTRAINT DF_OutboundMessages_Attempts DEFAULT (0),
@@ -1347,4 +1348,39 @@ CREATE TABLE dbo.DoseAllocations
     UnitCost DECIMAL(18,6) NOT NULL,
     CONSTRAINT PK_DoseAllocations PRIMARY KEY (DoseId, BatchId)
 );
+-- #endregion
+
+-- #region Reports (BRD 8.14)
+-- REP-08: a report sent on a schedule to staff (AC-REP-1: the daily summary at 8:00 to the owner).
+CREATE TABLE dbo.ReportSchedules
+(
+    Id           INT IDENTITY(1,1) NOT NULL CONSTRAINT PK_ReportSchedules PRIMARY KEY,
+    TenantId     INT           NOT NULL CONSTRAINT FK_ReportSchedules_Tenants REFERENCES dbo.Tenants (Id),
+    Name         NVARCHAR(100) NOT NULL,
+    Report       TINYINT       NOT NULL,  -- 1 Summary
+    Frequency    TINYINT       NOT NULL,  -- 1 Daily, 2 Weekly, 3 Monthly
+    LocalMinutes INT           NOT NULL CONSTRAINT CK_ReportSchedules_Minutes CHECK (LocalMinutes BETWEEN 0 AND 1439),  -- Cairo time
+    DayOfWeek    TINYINT       NULL CONSTRAINT CK_ReportSchedules_Weekday CHECK (DayOfWeek BETWEEN 0 AND 6),
+    DayOfMonth   TINYINT       NULL CONSTRAINT CK_ReportSchedules_Monthday CHECK (DayOfMonth BETWEEN 1 AND 28),
+    BranchId     INT           NULL CONSTRAINT FK_ReportSchedules_Branches REFERENCES dbo.Branches (Id),  -- NULL: every branch
+    Channel      TINYINT       NOT NULL,  -- 1 WhatsApp, 2 Sms
+    IsActive     BIT           NOT NULL,
+    CreatedBy    INT           NOT NULL CONSTRAINT FK_ReportSchedules_Users REFERENCES dbo.Users (Id),
+    CreatedAtUtc DATETIME2(0)  NOT NULL,
+    NextRunAtUtc DATETIME2(0)  NOT NULL,
+    LastRunAtUtc DATETIME2(0)  NULL
+);
+CREATE INDEX IX_ReportSchedules_Due ON dbo.ReportSchedules (NextRunAtUtc) WHERE IsActive = 1;
+
+CREATE TABLE dbo.ReportScheduleRecipients
+(
+    ScheduleId INT          NOT NULL CONSTRAINT FK_ReportScheduleRecipients_Schedules REFERENCES dbo.ReportSchedules (Id),
+    TenantId   INT          NOT NULL,
+    Mobile     NVARCHAR(20) NOT NULL,
+    CONSTRAINT PK_ReportScheduleRecipients PRIMARY KEY (ScheduleId, Mobile)
+);
+
+-- Report queries filter sales by time and branch.
+CREATE INDEX IX_Sales_Report ON dbo.Sales (TenantId, SoldAtUtc, BranchId);
+CREATE INDEX IX_SaleReturns_Report ON dbo.SaleReturns (TenantId, ReturnedAtUtc, BranchId);
 -- #endregion

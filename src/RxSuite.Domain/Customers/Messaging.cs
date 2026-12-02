@@ -88,13 +88,16 @@ public sealed class RefillReminder : TenantEntity<long>
 #region Outgoing messages
 
 public enum MessageChannel : byte { WhatsApp = 1, Sms = 2 }
-public enum MessagePurpose : byte { RefillReminder = 1, Campaign = 2, OrderUpdate = 3 }
+public enum MessagePurpose : byte { RefillReminder = 1, Campaign = 2, OrderUpdate = 3, Report = 4 }  // 4: a scheduled report to staff (REP-08)
 public enum MessageStatus : byte { Queued = 1, Sent = 2, Failed = 3, Cancelled = 4 }
 
-/// <summary>AGGREGATE ROOT. One WhatsApp or SMS message to a customer, waiting in the queue or sent.</summary>
+/// <summary>
+/// AGGREGATE ROOT. One WhatsApp or SMS message waiting in the queue or sent: to a customer, or to a
+/// member of staff (a scheduled report, REP-08), in which case there is no patient.
+/// </summary>
 public sealed class OutboundMessage : TenantEntity<long>
 {
-    public int PatientId { get; private set; }
+    public int? PatientId { get; private set; }
     public MessageChannel Channel { get; private set; }
     public string Mobile { get; private set; } = string.Empty;
     public string Body { get; private set; } = string.Empty;
@@ -124,6 +127,17 @@ public sealed class OutboundMessage : TenantEntity<long>
             Purpose = purpose, ReferenceId = referenceId, Status = MessageStatus.Queued, CreatedAtUtc = nowUtc
         };
     }
+
+    /// <summary>REP-08: a report for the owner or a manager. Staff asked for the time, so quiet hours do not apply.</summary>
+    public static OutboundMessage QueueToStaff(int tenantId, MessageChannel channel, string mobile, string body, long referenceId, DateTime nowUtc)
+    {
+        var message = Queue(tenantId, 0, channel, mobile, body, MessagePurpose.Report, referenceId, nowUtc);
+        message.PatientId = null;
+        return message;
+    }
+
+    /// <summary>Customer messages wait for the allowed hours; reports to staff do not.</summary>
+    public bool RespectsQuietHours => Purpose != MessagePurpose.Report;
 
     public void MarkSent(string? providerMessageId, DateTime nowUtc)
     {

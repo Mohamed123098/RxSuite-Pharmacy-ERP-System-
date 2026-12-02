@@ -138,9 +138,9 @@ BEGIN
                UnitPrice DECIMAL(18,2), DiscountPercent DECIMAL(5,2), VatRate DECIMAL(5,4), LineTotal DECIMAL(18,2),
                VatAmount DECIMAL(18,2)) j;
 
-    INSERT INTO dbo.SaleLineBatches (SaleId, LineNumber, BatchId, TenantId, Quantity)
-    SELECT @SaleId, j.LineNumber, j.BatchId, @TenantId, j.Quantity
-    FROM OPENJSON(@AllocationsJson) WITH (LineNumber INT, BatchId INT, Quantity INT) j;
+    INSERT INTO dbo.SaleLineBatches (SaleId, LineNumber, BatchId, TenantId, Quantity, UnitCost)
+    SELECT @SaleId, j.LineNumber, j.BatchId, @TenantId, j.Quantity, j.UnitCost
+    FROM OPENJSON(@AllocationsJson) WITH (LineNumber INT, BatchId INT, Quantity INT, UnitCost DECIMAL(18,6)) j;
 
     INSERT INTO dbo.SalePayments (SaleId, TenantId, Method, Amount, Reference)
     SELECT @SaleId, @TenantId, j.Method, j.Amount, j.Reference
@@ -169,7 +169,7 @@ BEGIN
     WHERE SaleId = @SaleId AND TenantId = @TenantId
     ORDER BY LineNumber;
 
-    SELECT LineNumber, BatchId, Quantity, ReturnedQuantity
+    SELECT LineNumber, BatchId, Quantity, ReturnedQuantity, UnitCost
     FROM dbo.SaleLineBatches
     WHERE SaleId = @SaleId AND TenantId = @TenantId
     ORDER BY LineNumber, BatchId;

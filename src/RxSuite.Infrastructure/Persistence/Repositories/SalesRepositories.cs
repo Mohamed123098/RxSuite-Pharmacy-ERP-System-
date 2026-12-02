@@ -89,7 +89,7 @@ internal sealed class SaleRepository(IDbSession session, ICurrentUser currentUse
                 l.UnitPrice, l.DiscountPercent, l.VatRate, l.LineTotal, l.VatAmount
             })),
             AllocationsJson = Json(s.Lines.SelectMany(l => l.Allocations)
-                .Select(a => new { a.LineNumber, a.BatchId, a.Quantity })),
+                .Select(a => new { a.LineNumber, a.BatchId, a.Quantity, a.UnitCost })),
             PaymentsJson = Json(s.Payments.Select(p => new { Method = (byte)p.Method, p.Amount, p.Reference }))
         }), ct);
 

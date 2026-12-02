@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Identity;
 using RxSuite.Application.Abstractions;
+using RxSuite.Domain.Common;
 using RxSuite.Domain.Tax;
 
 namespace RxSuite.Infrastructure.Services;
@@ -9,10 +10,8 @@ namespace RxSuite.Infrastructure.Services;
 /// <summary>The real clock. "Today" is the date in Cairo (NFR-09), whatever the server's time zone.</summary>
 internal sealed class SystemClock : IClock
 {
-    private static readonly TimeZoneInfo Cairo = TimeZoneInfo.FindSystemTimeZoneById("Africa/Cairo");
-
     public DateTime UtcNow => DateTime.UtcNow;
-    public DateOnly Today => DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, Cairo));
+    public DateOnly Today => CairoTime.DateOf(DateTime.UtcNow);
 }
 
 #endregion

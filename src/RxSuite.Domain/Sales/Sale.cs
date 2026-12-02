@@ -30,10 +30,13 @@ public sealed class SaleLineAllocation
     public int Quantity { get; private set; }
     public int ReturnedQuantity { get; private set; }
 
+    /// <summary>BR-REP-2: the batch's cost of one smallest unit when it was sold, kept for profit reports.</summary>
+    public decimal UnitCost { get; private set; }
+
     private SaleLineAllocation() { }
 
-    public static SaleLineAllocation Create(int lineNumber, int batchId, int quantity, int returnedQuantity = 0) =>
-        new() { LineNumber = lineNumber, BatchId = batchId, Quantity = quantity, ReturnedQuantity = returnedQuantity };
+    public static SaleLineAllocation Create(int lineNumber, int batchId, int quantity, decimal unitCost, int returnedQuantity = 0) =>
+        new() { LineNumber = lineNumber, BatchId = batchId, Quantity = quantity, UnitCost = unitCost, ReturnedQuantity = returnedQuantity };
 
     public int Remaining => Quantity - ReturnedQuantity;
 }
@@ -83,7 +86,7 @@ public sealed class SaleLine
             // BR-POS-1: prices include VAT, so the VAT part is taken out of the total.
             VatAmount = Money.Round(total - total / (1 + item.VatRate))
         };
-        line._allocations.AddRange(allocations.Select(a => SaleLineAllocation.Create(lineNumber, a.BatchId, a.Quantity)));
+        line._allocations.AddRange(allocations.Select(a => SaleLineAllocation.Create(lineNumber, a.BatchId, a.Quantity, a.UnitCost)));
         return line;
     }
 

@@ -550,16 +550,16 @@ END
 GO
 -- #endregion
 
--- #region usp_OutboundMessage_GetQueued : every tenant; the oldest queued messages
+-- #region usp_OutboundMessage_GetQueued : every tenant; the oldest queued messages (only reports to staff when @StaffOnly = 1)
 CREATE OR ALTER PROCEDURE dbo.usp_OutboundMessage_GetQueued
-    @Max INT
+    @Max INT, @StaffOnly BIT = 0
 AS
 BEGIN
     SET NOCOUNT ON;
     SELECT TOP (@Max) Id, TenantId, PatientId, Channel, Mobile, Body, Purpose, ReferenceId, Status, Attempts, LastError,
            ProviderMessageId, CreatedAtUtc, SentAtUtc
     FROM dbo.OutboundMessages WITH (UPDLOCK, READPAST)
-    WHERE Status = 1
+    WHERE Status = 1 AND (@StaffOnly = 0 OR Purpose = 4)
     ORDER BY Id;
 END
 GO

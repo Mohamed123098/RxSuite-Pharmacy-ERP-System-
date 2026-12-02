@@ -128,11 +128,12 @@ internal sealed class SendQueuedMessagesHandler(IMessagingRepository messaging, 
 
     public async Task<Result<int>> HandleAsync(SendQueuedMessagesCommand c, CancellationToken ct)
     {
+        // Customers are messaged only in the allowed hours; scheduled reports to staff go at the time they chose (REP-08).
         var hour = TimeZoneInfo.ConvertTimeFromUtc(clock.UtcNow, Cairo).Hour;
-        if (hour < rules.Customers.SendFromHour || hour >= rules.Customers.SendUntilHour) return 0;
+        var quietHours = hour < rules.Customers.SendFromHour || hour >= rules.Customers.SendUntilHour;
 
         var sent = 0;
-        foreach (var message in await messaging.GetQueuedMessagesAsync(c.BatchSize, ct))
+        foreach (var message in await messaging.GetQueuedMessagesAsync(c.BatchSize, quietHours, ct))
         {
             var result = await gateway.SendAsync(message.Channel, message.Mobile, message.Body, ct);
             if (result.Outcome == MessageOutcome.NotConfigured) break;   // nothing can be sent yet: leave the queue alone

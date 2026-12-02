@@ -69,7 +69,7 @@ builder.Services.AddInfrastructure(
 if (builder.Configuration.GetValue("Jobs:Enabled", true))
 {
     builder.Services.AddHostedService<NightlyJobsService>();     // subscriptions, expired batches, expired points
-    builder.Services.AddHostedService<CustomerMessagingService>(); // refill reminders and the WhatsApp/SMS queue
+    builder.Services.AddHostedService<CustomerMessagingService>(); // refill reminders, report schedules, the WhatsApp/SMS queue
     builder.Services.AddHostedService<EtaSubmissionService>();   // ETA document queue
 }
 

@@ -698,3 +698,63 @@ Authorization: Bearer {{token}}
 ###
 GET {{host}}/api/hospital/admissions/1/discharge-summary
 Authorization: Bearer {{token}}
+
+### ================= Reports (BRD 8.14) =================
+### 70. REP-01: the owner's dashboard (all my branches), and one branch (REP-02)
+GET {{host}}/api/reports/dashboard
+Authorization: Bearer {{token}}
+
+###
+GET {{host}}/api/reports/dashboard?branchId=1
+Authorization: Bearer {{token}}
+
+### 71. The report library this user may open
+GET {{host}}/api/reports
+Authorization: Bearer {{token}}
+
+### 72. REP-03: November's sales by cashier (net of returns, profit and margin)
+GET {{host}}/api/reports/sales?from=2026-11-01&to=2026-11-30&groupBy=cashier
+Authorization: Bearer {{token}}
+
+### 73. REP-04 (US-REP-3): dead stock (no sale in 120 days) and slow movers
+GET {{host}}/api/reports/dead-stock?days=120
+Authorization: Bearer {{token}}
+
+###
+GET {{host}}/api/reports/slow-movers?days=60&branchId=1
+Authorization: Bearer {{token}}
+
+### 74. REP-05: purchases by supplier, and supplier ageing
+GET {{host}}/api/reports/purchases?from=2026-11-01&to=2026-11-30&groupBy=supplier
+Authorization: Bearer {{token}}
+
+###
+GET {{host}}/api/reports/supplier-ageing
+Authorization: Bearer {{token}}
+
+### 75. REP-07: export to Excel (Arabic, right-to-left) or CSV (English)
+GET {{host}}/api/reports/expiry/export?from=2026-12-01&to=2027-03-31
+Authorization: Bearer {{token}}
+
+###
+GET {{host}}/api/reports/sales/export?from=2026-11-01&to=2026-11-30&groupBy=item&format=Csv&lang=en
+Authorization: Bearer {{token}}
+
+### 76. AC-REP-1: the daily summary at 8:00 AM to the owner by WhatsApp
+POST {{host}}/api/reports/schedules
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "name": "ملخص الصيدلية اليومي", "frequency": "Daily", "at": "08:00:00", "recipients": ["01001234567"], "channel": "WhatsApp" }
+
+### 77. A weekly summary on Sunday 9:00 for one branch, then try it now
+POST {{host}}/api/reports/schedules
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "name": "ملخص الأسبوع - فرع المعادي", "frequency": "Weekly", "at": "09:00:00", "dayOfWeek": "Sunday", "branchId": 1,
+  "recipients": ["01001234567", "01112223334"] }
+
+###
+POST {{host}}/api/reports/schedules/1/send-now
+Authorization: Bearer {{token}}

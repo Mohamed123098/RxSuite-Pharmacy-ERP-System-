@@ -1,4 +1,6 @@
 using RxSuite.Application.Common;
+using RxSuite.Application.Features.Reports;
+using RxSuite.Domain.Reports;
 using RxSuite.Application.Features.Catalog;
 using RxSuite.Application.Features.Clinical;
 using RxSuite.Application.Features.Controlled;
@@ -471,7 +473,8 @@ public interface IMessagingRepository
     Task AddMessagesAsync(IReadOnlyList<OutboundMessage> messages, CancellationToken ct);
 
     /// <summary>The job, every tenant: the oldest queued messages.</summary>
-    Task<IReadOnlyList<OutboundMessage>> GetQueuedMessagesAsync(int max, CancellationToken ct);
+    /// <param name="staffOnly">Only reports to staff (outside the hours customers may be messaged).</param>
+    Task<IReadOnlyList<OutboundMessage>> GetQueuedMessagesAsync(int max, bool staffOnly, CancellationToken ct);
     Task UpdateMessageAsync(OutboundMessage message, CancellationToken ct);
 
     Task<int> AddCampaignAsync(Campaign campaign, CancellationToken ct);
@@ -605,6 +608,46 @@ public interface IHospitalRepository
     Task<IReadOnlyList<BillLine>> GetBillAsync(int admissionId, CancellationToken ct);
 
     #endregion
+}
+
+#endregion
+
+#region Reports (BRD 8.14)
+
+/// <summary>
+/// REPOSITORY for the dashboard, the report library and the scheduled summary (14_Reports.sql).
+/// Every figure is limited to the branch ids passed in (BR-REP-1).
+/// </summary>
+public interface IReportRepository
+{
+    /// <summary>Runs a library procedure (named only by <see cref="ReportCatalogue"/>); each row maps column name to value.</summary>
+    Task<IReadOnlyList<IReadOnlyDictionary<string, object?>>> RunAsync(string procedure, ReportArguments arguments, CancellationToken ct);
+
+    Task<DashboardData> GetDashboardAsync(IReadOnlyList<int> branchIds, DashboardWindow window, CancellationToken ct);
+
+    /// <summary>For a scheduled run, with no user: the tenant is explicit; no branch ids = every branch.</summary>
+    Task<SummaryData> GetSummaryAsync(int tenantId, IReadOnlyList<int>? branchIds, ReportPeriod period, DateOnly today, DateOnly nearExpiryUntil,
+        CancellationToken ct);
+}
+
+/// <summary>REPOSITORY for report schedules (REP-08).</summary>
+public interface IReportScheduleRepository
+{
+    Task<int> AddAsync(ReportSchedule schedule, CancellationToken ct);
+    Task<ReportSchedule?> GetAsync(int scheduleId, CancellationToken ct);
+    Task<IReadOnlyList<ReportSchedule>> GetAllAsync(CancellationToken ct);
+
+    /// <summary>Every tenant's active schedules due by now (background job, no user).</summary>
+    Task<IReadOnlyList<ReportSchedule>> GetDueAsync(DateTime nowUtc, int max, CancellationToken ct);
+
+    /// <summary>Saves the state; the tenant is the schedule's own (it runs with or without a user).</summary>
+    Task UpdateAsync(ReportSchedule schedule, CancellationToken ct);
+}
+
+/// <summary>PORT. Writes a report as a spreadsheet or a CSV file (REP-07).</summary>
+public interface IReportFileWriter
+{
+    ExportedFile Write(ReportTable table, ReportFormat format, bool arabic);
 }
 
 #endregion
