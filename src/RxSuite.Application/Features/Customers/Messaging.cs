@@ -121,8 +121,8 @@ internal sealed class QueueDueRefillRemindersHandler(IMessagingRepository messag
 [NoUserRequired]
 public sealed record SendQueuedMessagesCommand(int BatchSize = 100) : ICommand<int>;
 
-internal sealed class SendQueuedMessagesHandler(IMessagingRepository messaging, IMessageGateway gateway, IClock clock, BusinessRules rules)
-    : IRequestHandler<SendQueuedMessagesCommand, int>
+internal sealed class SendQueuedMessagesHandler(IMessagingRepository messaging, IMessageGateway gateway, Integrations.IIntegrationHealth health,
+    IClock clock, BusinessRules rules) : IRequestHandler<SendQueuedMessagesCommand, int>
 {
     private static readonly TimeZoneInfo Cairo = TimeZoneInfo.FindSystemTimeZoneById("Africa/Cairo");
 
@@ -135,17 +135,25 @@ internal sealed class SendQueuedMessagesHandler(IMessagingRepository messaging, 
         var sent = 0;
         foreach (var message in await messaging.GetQueuedMessagesAsync(c.BatchSize, quietHours, ct))
         {
-            var result = await gateway.SendAsync(message.Channel, message.Mobile, message.Body, ct);
+            // INT-02: WhatsApp gets the approved template; the same text serves SMS.
+            var result = await gateway.SendAsync(message.Channel, message.Mobile, message.Body, message.Template, ct);
             if (result.Outcome == MessageOutcome.NotConfigured) break;   // nothing can be sent yet: leave the queue alone
 
+            var type = message.Channel == MessageChannel.WhatsApp ? Domain.Integrations.IntegrationType.WhatsApp : Domain.Integrations.IntegrationType.Sms;
             if (result.Outcome == MessageOutcome.Sent)
             {
                 message.MarkSent(result.ProviderMessageId, clock.UtcNow);
                 sent++;
             }
-            else message.MarkFailed(result.Error ?? "The provider refused the message.", rules.Customers.MessageMaxAttempts);
+            else
+            {
+                var error = result.Error ?? "The provider refused the message.";
+                // INT-03: a WhatsApp failure goes again by SMS; only an SMS failure counts toward giving up.
+                if (!message.FallBackToSms(error)) message.MarkFailed(error, rules.Customers.MessageMaxAttempts);
+            }
 
             await messaging.UpdateMessageAsync(message, ct);
+            await health.RecordAsync(message.TenantId, type, result.Outcome == MessageOutcome.Sent, result.Error, ct);   // INT-11
         }
         return sent;
     }

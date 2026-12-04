@@ -66,7 +66,7 @@ internal sealed class UnconfiguredInsuranceEligibilityGateway : IInsuranceEligib
 /// </summary>
 internal sealed class UnconfiguredMessageGateway : IMessageGateway
 {
-    public Task<MessageSendResult> SendAsync(RxSuite.Domain.Customers.MessageChannel channel, string mobile, string body, CancellationToken ct) =>
+    public Task<MessageSendResult> SendAsync(RxSuite.Domain.Customers.MessageChannel channel, string mobile, string body, string template, CancellationToken ct) =>
         Task.FromResult(new MessageSendResult(MessageOutcome.NotConfigured));
 }
 

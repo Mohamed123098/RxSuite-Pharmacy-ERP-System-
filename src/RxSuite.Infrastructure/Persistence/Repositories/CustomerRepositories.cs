@@ -259,7 +259,7 @@ internal sealed class MessagingRepository(IDbSession session, ICurrentUser curre
     public Task UpdateMessageAsync(OutboundMessage m, CancellationToken ct) =>
         ExecuteAsync("dbo.usp_OutboundMessage_Update", new
         {
-            m.TenantId, MessageId = m.Id, Status = (byte)m.Status, m.Attempts, m.LastError, m.ProviderMessageId, m.SentAtUtc
+            m.TenantId, MessageId = m.Id, Status = (byte)m.Status, m.Attempts, m.LastError, m.ProviderMessageId, m.SentAtUtc, Channel = (byte)m.Channel
         }, ct);
 
     private sealed class NewMessageRow

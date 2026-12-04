@@ -166,3 +166,19 @@ public sealed class Item : TenantEntity<int>
 }
 
 #endregion
+
+#region Barcodes (INT-10)
+
+/// <summary>GTIN barcodes (EAN-8, UPC-A, EAN-13, GTIN-14): digits only, with a valid check digit.</summary>
+public static class Gtin
+{
+    public static bool IsValid(string? code)
+    {
+        if (code is null || code.Length is not (8 or 12 or 13 or 14) || !code.All(char.IsAsciiDigit)) return false;
+        var sum = 0;
+        for (int i = code.Length - 2, weight = 3; i >= 0; i--, weight = 4 - weight) sum += (code[i] - '0') * weight;
+        return (10 - sum % 10) % 10 == code[^1] - '0';
+    }
+}
+
+#endregion

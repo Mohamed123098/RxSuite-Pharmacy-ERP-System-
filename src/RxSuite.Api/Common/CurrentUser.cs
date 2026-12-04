@@ -19,6 +19,24 @@ internal static class TokenClaims
     public const string AllBranches = "allbr";
     public const string Branch = "br";
     public const string Permission = "perm";
+    public const string ApiRate = "apirate";   // INT-09: an API client's requests per minute (BR-INT-2)
+
+    /// <summary>INT-09: the identity of an API client's access token: no user, its tenant, every branch, only "api.*" permissions.</summary>
+    public static ClaimsPrincipal ToApiPrincipal(RxSuite.Application.Features.Integrations.ApiTokenGrant grant)
+    {
+        var claims = new List<Claim>
+        {
+            new(UserId, "0"),
+            new(TenantId, grant.TenantId.ToString(CultureInfo.InvariantCulture)),
+            new(UserName, grant.ClientId),
+            new(Role, "API"),
+            new(MaxDiscount, "0"),
+            new(AllBranches, "1"),
+            new(ApiRate, grant.RequestsPerMinute.ToString(CultureInfo.InvariantCulture))
+        };
+        claims.AddRange(grant.Scopes.Select(s => new Claim(Permission, RxSuite.Domain.Integrations.ApiScopes.Permission(s))));
+        return new ClaimsPrincipal(new ClaimsIdentity(claims, BearerTokenDefaults.AuthenticationScheme));
+    }
 
     /// <summary>Turns the result of a successful login into the identity carried by the token.</summary>
     public static ClaimsPrincipal ToPrincipal(AuthenticatedUser user)

@@ -53,6 +53,14 @@ public sealed class RequiresPermissionAttribute(string permission) : Attribute
 [AttributeUsage(AttributeTargets.Class)]
 public sealed class NoUserRequiredAttribute : Attribute;
 
+/// <summary>
+/// INT-09: a request of the public API, made by an API client (a system, not a person). The caller's
+/// token names the client, which must still be active; it carries only "api.*" permissions, so it can
+/// reach nothing else.
+/// </summary>
+[AttributeUsage(AttributeTargets.Class)]
+public sealed class ApiClientRequestAttribute : Attribute;
+
 /// <summary>The command must save its changes even when it returns a failure (a failed login is counted).</summary>
 [AttributeUsage(AttributeTargets.Class)]
 public sealed class NonTransactionalAttribute : Attribute;

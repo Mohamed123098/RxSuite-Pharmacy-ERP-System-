@@ -82,6 +82,15 @@ internal sealed class StockRepository(IDbSession session, ICurrentUser currentUs
             Quantity = quantity, UnitCost = unitCost, DocumentId = goodsReceiptId
         }), ct);
 
+    /// <summary>INT-10: same procedure, recorded on the stock card as opening stock from an import.</summary>
+    public Task<int> ReceiveOpeningStockAsync(int branchId, int itemId, string batchNumber, DateOnly expiryDate, int quantity, decimal unitCost,
+        int importJobId, CancellationToken ct) =>
+        ExecuteScalarAsync<int>("dbo.usp_Batch_Receive", ScopedWithUser(new
+        {
+            BranchId = branchId, ItemId = itemId, BatchNumber = batchNumber, ExpiryDate = expiryDate, Quantity = quantity, UnitCost = unitCost,
+            DocumentId = importJobId, MovementType = (byte)11, DocumentType = "Import"
+        }), ct);
+
     /// <summary>BR-MBR-2: same procedure, recorded on the stock card as a transfer in.</summary>
     public Task<int> ReceiveTransferBatchAsync(int branchId, int itemId, string batchNumber, DateOnly expiryDate, int quantity,
         decimal unitCost, int transferId, CancellationToken ct) =>

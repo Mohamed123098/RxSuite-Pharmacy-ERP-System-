@@ -88,7 +88,7 @@ public sealed class RefillReminder : TenantEntity<long>
 #region Outgoing messages
 
 public enum MessageChannel : byte { WhatsApp = 1, Sms = 2 }
-public enum MessagePurpose : byte { RefillReminder = 1, Campaign = 2, OrderUpdate = 3, Report = 4 }  // 4: a scheduled report to staff (REP-08)
+public enum MessagePurpose : byte { RefillReminder = 1, Campaign = 2, OrderUpdate = 3, Report = 4, Alert = 5 }  // 4 a scheduled report, 5 an alert to staff (INT-01)
 public enum MessageStatus : byte { Queued = 1, Sent = 2, Failed = 3, Cancelled = 4 }
 
 /// <summary>
@@ -136,8 +136,32 @@ public sealed class OutboundMessage : TenantEntity<long>
         return message;
     }
 
-    /// <summary>Customer messages wait for the allowed hours; reports to staff do not.</summary>
-    public bool RespectsQuietHours => Purpose != MessagePurpose.Report;
+    /// <summary>INT-01: an alert for a member of staff who chose to get it by WhatsApp or SMS.</summary>
+    public static OutboundMessage QueueAlert(int tenantId, MessageChannel channel, string mobile, string body, long notificationId, DateTime nowUtc)
+    {
+        var message = Queue(tenantId, 0, channel, mobile, body, MessagePurpose.Alert, notificationId, nowUtc);
+        message.PatientId = null;
+        return message;
+    }
+
+    /// <summary>Customer messages wait for the allowed hours; reports and alerts to staff do not.</summary>
+    public bool RespectsQuietHours => Purpose is not (MessagePurpose.Report or MessagePurpose.Alert);
+
+    /// <summary>INT-02: the WhatsApp template this message is sent with.</summary>
+    public string Template => Integrations.WhatsAppTemplates.For(Purpose);
+
+    /// <summary>
+    /// INT-03: WhatsApp refused the message (no WhatsApp on the number, template rejected, provider down), so
+    /// it goes again by SMS, with the attempts counted afresh. An SMS failure has no further fallback.
+    /// </summary>
+    public bool FallBackToSms(string error)
+    {
+        if (Channel != MessageChannel.WhatsApp || Status != MessageStatus.Queued) return false;
+        Channel = MessageChannel.Sms;
+        Attempts = 0;
+        LastError = $"WhatsApp failed ({(error.Length > 200 ? error[..200] : error)}); sent by SMS";
+        return true;
+    }
 
     public void MarkSent(string? providerMessageId, DateTime nowUtc)
     {

@@ -21,6 +21,7 @@ public sealed class BusinessRules
     public OnlineRules Online { get; init; } = new();
     public HospitalRules Hospital { get; init; } = new();
     public ForecastingRules Forecasting { get; init; } = new();
+    public IntegrationRules Integrations { get; init; } = new();
 }
 
 #region Subscription (BRD 8.1)
@@ -181,6 +182,19 @@ public sealed class HospitalRules
 
     /// <summary>HSP-04: the hours a ward cart covers.</summary>
     public int CartHours { get; init; } = 24;
+}
+
+/// <summary>BRD 8.16 notifications and integrations.</summary>
+public sealed class IntegrationRules
+{
+    /// <summary>BR-INT-2: the plans with the public API, and each one's requests per minute per tenant.</summary>
+    public IReadOnlyDictionary<string, int> ApiRequestsPerMinute { get; init; } = new Dictionary<string, int> { ["PRO"] = 120, ["ENTERPRISE"] = 600 };
+
+    /// <summary>INT-09: lifetime of an API access token.</summary>
+    public int ApiTokenMinutes { get; init; } = 60;
+
+    /// <summary>INT-10: rows in one import file.</summary>
+    public int MaxImportRows { get; init; } = 5000;
 }
 
 /// <summary>BRD 8.15 demand forecasting and reorder suggestions.</summary>

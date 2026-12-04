@@ -1,5 +1,7 @@
 using RxSuite.Application.Common;
 using RxSuite.Application.Features.Forecasting;
+using RxSuite.Application.Features.Integrations;
+using RxSuite.Domain.Integrations;
 using RxSuite.Application.Features.Reports;
 using RxSuite.Domain.Forecasting;
 using RxSuite.Domain.Reports;
@@ -124,6 +126,10 @@ public interface IStockRepository
     /// <summary>Adds received stock to its batch (created when new) and returns the batch Id.</summary>
     Task<int> ReceiveBatchAsync(int branchId, int itemId, string batchNumber, DateOnly expiryDate, int quantity,
         decimal unitCost, int goodsReceiptId, CancellationToken ct);
+
+    /// <summary>INT-10: opening stock from the import wizard, added to its batch like a receipt (movement type 11).</summary>
+    Task<int> ReceiveOpeningStockAsync(int branchId, int itemId, string batchNumber, DateOnly expiryDate, int quantity, decimal unitCost, int importJobId,
+        CancellationToken ct);
 
     /// <summary>BR-MBR-2: adds transferred stock to the same batch (number + expiry) at the destination; returns its Id.</summary>
     Task<int> ReceiveTransferBatchAsync(int branchId, int itemId, string batchNumber, DateOnly expiryDate, int quantity,
@@ -691,6 +697,90 @@ public interface IForecastRepository
     Task SetSupplierTermsAsync(int supplierId, int itemId, int leadTimeDays, int minOrderBoxes, bool isPreferred, CancellationToken ct);
 
     #endregion
+}
+
+#endregion
+
+#region Notifications and integrations (BRD 8.16)
+
+/// <summary>REPOSITORY for the notification centre (16_Integrations.sql). Alerts are raised with or without a user, so the tenant is explicit there.</summary>
+public interface INotificationRepository
+{
+    /// <summary>Active users of the tenant who hold the permission (if any) and may see the branch (if any), with their channels for the type.</summary>
+    Task<IReadOnlyList<NotificationRecipient>> GetRecipientsAsync(int tenantId, NotificationType type, string? permission, int? branchId, int? onlyUserId,
+        CancellationToken ct);
+    Task<bool> ExistsAsync(int tenantId, NotificationType type, string dedupKey, CancellationToken ct);
+
+    /// <summary>Saves the notifications with their deliveries and gives them their ids.</summary>
+    Task AddAsync(IReadOnlyList<Notification> notifications, CancellationToken ct);
+
+    Task<IReadOnlyList<Notification>> GetForUserAsync(bool unreadOnly, int max, CancellationToken ct);
+    Task<int> CountUnreadAsync(CancellationToken ct);
+    Task MarkReadAsync(IReadOnlyList<long>? ids, DateTime nowUtc, CancellationToken ct);
+    Task<IReadOnlyList<(NotificationType Type, NotificationChannels Channels)>> GetPreferencesAsync(CancellationToken ct);
+    Task SetPreferencesAsync(IReadOnlyList<(NotificationType Type, NotificationChannels Channels)> preferences, CancellationToken ct);
+    Task<IReadOnlyList<NotificationLogRow>> GetLogAsync(DateTime fromUtc, DateTime toUtc, NotificationType? type, CancellationToken ct);
+
+    /// <summary>Every tenant's branches with items at their reorder level or batches near expiry (the nightly digest).</summary>
+    Task<IReadOnlyList<StockAlertCounts>> GetStockAlertCountsAsync(DateOnly today, DateOnly nearExpiryUntil, CancellationToken ct);
+}
+
+/// <summary>REPOSITORY for connected providers and their health (INT-11).</summary>
+public interface IIntegrationRepository
+{
+    Task<Integration?> GetAsync(int tenantId, IntegrationType type, CancellationToken ct);
+    Task<IReadOnlyList<Integration>> GetAllForTenantAsync(int tenantId, CancellationToken ct);
+
+    /// <summary>Inserts or updates (one row per tenant and type).</summary>
+    Task SaveAsync(Integration integration, CancellationToken ct);
+    Task<IReadOnlyList<QueueHealthRow>> GetQueuesAsync(DateTime nowUtc, CancellationToken ct);
+}
+
+/// <summary>REPOSITORY for API clients (INT-09). The token endpoint finds a client by its public id, before any tenant is known.</summary>
+public interface IApiClientRepository
+{
+    Task<int> AddAsync(ApiClient client, CancellationToken ct);
+    Task<ApiClient?> GetByClientIdAsync(string clientId, CancellationToken ct);
+    Task<ApiClient?> GetAsync(int id, CancellationToken ct);
+    Task<IReadOnlyList<ApiClient>> GetAllAsync(CancellationToken ct);
+    Task UpdateAsync(ApiClient client, CancellationToken ct);
+}
+
+/// <summary>REPOSITORY for webhook subscriptions and their delivery queue (INT-09, INT-11).</summary>
+public interface IWebhookRepository
+{
+    Task<int> AddSubscriptionAsync(WebhookSubscription subscription, CancellationToken ct);
+    Task<IReadOnlyList<WebhookSubscription>> GetSubscriptionsAsync(int tenantId, CancellationToken ct);
+    Task<WebhookSubscription?> GetSubscriptionAsync(int tenantId, int subscriptionId, CancellationToken ct);
+    Task UpdateSubscriptionAsync(WebhookSubscription subscription, CancellationToken ct);
+    Task AddDeliveriesAsync(IReadOnlyList<WebhookDelivery> deliveries, CancellationToken ct);
+
+    /// <summary>Every tenant's pending deliveries whose time has come (background job).</summary>
+    Task<IReadOnlyList<WebhookDelivery>> GetDueDeliveriesAsync(DateTime nowUtc, int max, CancellationToken ct);
+    Task<WebhookDelivery?> GetDeliveryAsync(long deliveryId, CancellationToken ct);
+    Task<IReadOnlyList<WebhookDelivery>> GetDeliveriesAsync(int? subscriptionId, WebhookDeliveryStatus? status, int max, CancellationToken ct);
+    Task UpdateDeliveryAsync(WebhookDelivery delivery, CancellationToken ct);
+}
+
+/// <summary>REPOSITORY for the public API's read models (INT-09): lean, paged, the current tenant only.</summary>
+public interface IPublicApiRepository
+{
+    Task<IReadOnlyList<ApiItem>> GetItemsAsync(DateTime? changedSinceUtc, int skip, int take, CancellationToken ct);
+    Task<IReadOnlyList<ApiStock>> GetStockAsync(int? branchId, DateOnly today, int skip, int take, CancellationToken ct);
+    Task<IReadOnlyList<ApiSale>> GetSalesAsync(DateTime fromUtc, DateTime toUtc, int? branchId, int skip, int take, CancellationToken ct);
+    Task<IReadOnlyList<ApiCustomer>> GetCustomersAsync(DateTime? createdSinceUtc, int skip, int take, CancellationToken ct);
+    Task<IReadOnlyList<ApiOrder>> GetOrdersAsync(DateTime fromUtc, DateTime toUtc, int skip, int take, CancellationToken ct);
+}
+
+/// <summary>REPOSITORY for the import wizard (INT-10).</summary>
+public interface IImportRepository
+{
+    Task<IReadOnlyList<ItemCodeRow>> GetItemsByCodeAsync(IEnumerable<string> codes, CancellationToken ct);
+    Task<IReadOnlyList<string>> GetExistingBarcodesAsync(IEnumerable<string> barcodes, CancellationToken ct);
+    Task<int> AddJobAsync(ImportKind kind, string fileName, int? branchId, bool dryRun, int total, int valid, int invalid, int imported,
+        byte[]? errorFile, DateTime nowUtc, CancellationToken ct);
+    Task<IReadOnlyList<ImportJobRow>> GetJobsAsync(int max, CancellationToken ct);
+    Task<(string FileName, byte[] Content)?> GetErrorFileAsync(int jobId, CancellationToken ct);
 }
 
 #endregion

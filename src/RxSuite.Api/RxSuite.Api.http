@@ -1,6 +1,7 @@
 @host = https://localhost:7080
 # After logging in, paste the accessToken here:
 @token = PASTE_ACCESS_TOKEN
+@apiToken = PASTE_PUBLIC_API_ACCESS_TOKEN
 
 ### 1. Plans (public)
 GET {{host}}/api/public/plans
@@ -799,4 +800,96 @@ Authorization: Bearer {{token}}
 
 ###
 GET {{host}}/api/branches/1/forecast/analysis?deadOnly=true
+Authorization: Bearer {{token}}
+
+### 85. INT-01: my alerts (the bell), unread only
+GET {{host}}/api/notifications?unreadOnly=true
+Authorization: Bearer {{token}}
+
+### 86. US-INT-1: low stock by WhatsApp too; near-expiry alerts off
+PUT {{host}}/api/notifications/preferences
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "preferences": [
+    { "type": "LowStock", "channels": "InApp, WhatsApp" },
+    { "type": "NearExpiry", "channels": "None" } ] }
+
+### 87. BR-INT-1: every alert with each channel's delivery status
+GET {{host}}/api/notifications/log?from=2026-12-01&to=2026-12-04
+Authorization: Bearer {{token}}
+
+### 88. INT-11: connect the SMS provider (credentials stored encrypted, never returned)
+PUT {{host}}/api/integrations/Sms
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "provider": "Victory Link", "credentials": { "username": "rx", "password": "change-me", "sender": "RxSuite" } }
+
+### 89. INT-11: integrations' health and the retry queues
+GET {{host}}/api/integrations/health
+Authorization: Bearer {{token}}
+
+### 90. INT-09: an API client for the chain's ERP (the secret is shown once)
+POST {{host}}/api/integrations/api-clients
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "name": "Chain ERP", "scopes": ["items.read", "stock.read", "sales.read"] }
+
+### 91. INT-09: OAuth2 client credentials -> access token (see docs/public-api.md)
+POST {{host}}/api/public/oauth/token
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=client_credentials&client_id=rxc_xxx&client_secret=rxs_xxx&scope=items.read stock.read
+
+### 92. INT-09: items, 200 a page (use the access token from 91)
+GET {{host}}/api/public/v1/items?page=1&pageSize=200
+Authorization: Bearer {{apiToken}}
+
+###
+GET {{host}}/api/public/v1/stock?branchId=1
+Authorization: Bearer {{apiToken}}
+
+### 93. INT-09: a signed webhook for sales and low stock (the signing secret is shown once)
+POST {{host}}/api/integrations/webhooks
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "url": "https://erp.example.com/rxsuite", "events": ["sale.created", "stock.low"] }
+
+###
+GET {{host}}/api/integrations/webhooks/deliveries?status=Failed
+Authorization: Bearer {{token}}
+
+### 94. INT-10: the items template
+GET {{host}}/api/imports/templates/Items
+Authorization: Bearer {{token}}
+
+### 95. AC-INT-1: check the filled file first (nothing is saved)
+POST {{host}}/api/imports/Items?dryRun=true
+Authorization: Bearer {{token}}
+Content-Type: multipart/form-data; boundary=rx
+
+--rx
+Content-Disposition: form-data; name="file"; filename="items.xlsx"
+Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet
+
+< ./items.xlsx
+--rx--
+
+### 96. AC-INT-1: import the valid rows, then download the rejected rows with reasons
+POST {{host}}/api/imports/Items?dryRun=false
+Authorization: Bearer {{token}}
+Content-Type: multipart/form-data; boundary=rx
+
+--rx
+Content-Disposition: form-data; name="file"; filename="items.xlsx"
+Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet
+
+< ./items.xlsx
+--rx--
+
+###
+GET {{host}}/api/imports/1/errors
 Authorization: Bearer {{token}}

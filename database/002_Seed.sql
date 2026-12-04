@@ -47,6 +47,7 @@ JOIN (VALUES
     (N'OWNER', N'hospital.dispense'), (N'OWNER', N'hospital.mar'), (N'OWNER', N'hospital.billing'),
     (N'OWNER', N'reports.dashboard'), (N'OWNER', N'reports.sales'), (N'OWNER', N'reports.inventory'),
     (N'OWNER', N'reports.purchasing'), (N'OWNER', N'reports.schedule'), (N'OWNER', N'ai.forecast'), (N'OWNER', N'ai.suggestions'),
+    (N'OWNER', N'integrations.manage'), (N'OWNER', N'data.import'),
     -- Branch manager
     (N'BRANCH_MANAGER', N'pos.sell'), (N'BRANCH_MANAGER', N'pos.override'), (N'BRANCH_MANAGER', N'pos.return'),
     (N'BRANCH_MANAGER', N'inventory.view'), (N'BRANCH_MANAGER', N'items.manage'), (N'BRANCH_MANAGER', N'prices.change'),
@@ -60,7 +61,7 @@ JOIN (VALUES
     (N'BRANCH_MANAGER', N'online.orders'), (N'BRANCH_MANAGER', N'online.zones'), (N'BRANCH_MANAGER', N'hospital.admissions'),
     (N'BRANCH_MANAGER', N'reports.dashboard'), (N'BRANCH_MANAGER', N'reports.sales'), (N'BRANCH_MANAGER', N'reports.inventory'),
     (N'BRANCH_MANAGER', N'reports.purchasing'), (N'BRANCH_MANAGER', N'reports.schedule'), (N'BRANCH_MANAGER', N'ai.forecast'),
-    (N'BRANCH_MANAGER', N'ai.suggestions'),
+    (N'BRANCH_MANAGER', N'ai.suggestions'), (N'BRANCH_MANAGER', N'data.import'),
     -- Pharmacist
     (N'PHARMACIST', N'pos.sell'), (N'PHARMACIST', N'pos.return'), (N'PHARMACIST', N'rx.dispense'), (N'PHARMACIST', N'reports.inventory'),
     (N'PHARMACIST', N'inventory.view'), (N'PHARMACIST', N'purchasing.create'), (N'PHARMACIST', N'purchasing.receive'),
@@ -77,7 +78,7 @@ JOIN (VALUES
     (N'DRIVER', N'online.deliver'),
     -- Inventory clerk
     (N'INVENTORY_CLERK', N'inventory.view'), (N'INVENTORY_CLERK', N'items.manage'), (N'INVENTORY_CLERK', N'stock.adjust'),
-    (N'INVENTORY_CLERK', N'purchasing.create'), (N'INVENTORY_CLERK', N'purchasing.receive'), (N'INVENTORY_CLERK', N'reports.inventory'), (N'INVENTORY_CLERK', N'ai.forecast'), (N'INVENTORY_CLERK', N'ai.suggestions'),
+    (N'INVENTORY_CLERK', N'purchasing.create'), (N'INVENTORY_CLERK', N'purchasing.receive'), (N'INVENTORY_CLERK', N'reports.inventory'), (N'INVENTORY_CLERK', N'ai.forecast'), (N'INVENTORY_CLERK', N'ai.suggestions'), (N'INVENTORY_CLERK', N'data.import'),
     (N'INVENTORY_CLERK', N'transfers.request'), (N'INVENTORY_CLERK', N'transfers.ship'), (N'INVENTORY_CLERK', N'transfers.receive'),
     -- Accountant
     (N'ACCOUNTANT', N'eta.manage'), (N'ACCOUNTANT', N'inventory.view'), (N'ACCOUNTANT', N'audit.view'), (N'ACCOUNTANT', N'reports.branches'), (N'ACCOUNTANT', N'insurance.manage'), (N'ACCOUNTANT', N'insurance.claims'), (N'ACCOUNTANT', N'insurance.cards'),

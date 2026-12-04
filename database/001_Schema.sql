@@ -266,7 +266,7 @@ CREATE TABLE dbo.StockMovements
     ItemId       INT           NOT NULL,
     Quantity     INT           NOT NULL,  -- signed: + in, - out
     Type         TINYINT       NOT NULL,  -- 1 Purchase, 2 Sale, 3 SaleReturn, 4 Adjustment, 5 TransferOut, 6 TransferIn,
-                                          -- 7 OrderReservation, 8 OrderRelease (BR-ONL-3), 9 WardIssue, 10 WardReturn (BRD 8.13)
+                                          -- 7 OrderReservation, 8 OrderRelease (BR-ONL-3), 9 WardIssue, 10 WardReturn (BRD 8.13), 11 OpeningStock (INT-10)
     DocumentType NVARCHAR(30)  NOT NULL,
     DocumentId   BIGINT        NOT NULL,
     Reason       NVARCHAR(300) NULL,
@@ -1066,7 +1066,7 @@ CREATE TABLE dbo.OutboundMessages
     Channel           TINYINT        NOT NULL,  -- 1 WhatsApp, 2 Sms
     Mobile            NVARCHAR(20)   NOT NULL,
     Body              NVARCHAR(1000) NOT NULL,
-    Purpose           TINYINT        NOT NULL,  -- 1 RefillReminder, 2 Campaign, 3 OrderUpdate, 4 Report
+    Purpose           TINYINT        NOT NULL,  -- 1 RefillReminder, 2 Campaign, 3 OrderUpdate, 4 Report, 5 Alert
     ReferenceId       BIGINT         NOT NULL,
     Status            TINYINT        NOT NULL,  -- 1 Queued, 2 Sent, 3 Failed, 4 Cancelled
     Attempts          INT            NOT NULL CONSTRAINT DF_OutboundMessages_Attempts DEFAULT (0),
@@ -1490,4 +1490,130 @@ CREATE TABLE dbo.ReorderSuggestions
 );
 CREATE INDEX IX_ReorderSuggestions_Open ON dbo.ReorderSuggestions (TenantId, BranchId, Status) WHERE Status IN (1, 2, 3);
 CREATE INDEX IX_ReorderSuggestions_Decided ON dbo.ReorderSuggestions (TenantId, BranchId, ItemId, DecidedAtUtc) WHERE DecidedAtUtc IS NOT NULL;
+-- #endregion
+
+-- #region Notifications and integrations (BRD 8.16)
+-- Key data "Notification": INT-01, one alert for one user; its channels below (BR-INT-1).
+CREATE TABLE dbo.Notifications
+(
+    Id           BIGINT IDENTITY(1,1) NOT NULL CONSTRAINT PK_Notifications PRIMARY KEY,
+    TenantId     INT            NOT NULL,
+    UserId       INT            NOT NULL CONSTRAINT FK_Notifications_Users REFERENCES dbo.Users (Id),
+    Type         TINYINT        NOT NULL,  -- 1 LowStock, 2 NearExpiry, 3 ShiftVariance, 4 OnlineOrder, 5 EtaRejected, 6 IntegrationFailure, 7 ImportFinished
+    BranchId     INT            NULL,
+    Title        NVARCHAR(150)  NOT NULL,
+    Body         NVARCHAR(1000) NOT NULL,
+    ReferenceId  BIGINT         NULL,
+    DedupKey     NVARCHAR(100)  NULL,
+    CreatedAtUtc DATETIME2(0)   NOT NULL,
+    ReadAtUtc    DATETIME2(0)   NULL
+);
+CREATE INDEX IX_Notifications_User ON dbo.Notifications (TenantId, UserId, Id DESC) INCLUDE (ReadAtUtc);
+CREATE INDEX IX_Notifications_Dedup ON dbo.Notifications (TenantId, Type, DedupKey) WHERE DedupKey IS NOT NULL;
+CREATE INDEX IX_Notifications_Time ON dbo.Notifications (TenantId, CreatedAtUtc);
+
+CREATE TABLE dbo.NotificationDeliveries
+(
+    NotificationId BIGINT        NOT NULL CONSTRAINT FK_NotificationDeliveries_Notifications REFERENCES dbo.Notifications (Id),
+    Channel        TINYINT       NOT NULL,  -- 1 InApp, 2 Push, 4 Email, 8 Sms, 16 WhatsApp
+    TenantId       INT           NOT NULL,
+    Status         TINYINT       NOT NULL,  -- 1 Shown, 2 Queued (see OutboundMessages, Purpose 5), 3 NoProvider, 4 NoContact
+    Detail         NVARCHAR(200) NULL,
+    CONSTRAINT PK_NotificationDeliveries PRIMARY KEY (NotificationId, Channel)
+);
+
+-- US-INT-1: a user's channels per alert type (no row = the default).
+CREATE TABLE dbo.NotificationPreferences
+(
+    UserId   INT     NOT NULL CONSTRAINT FK_NotificationPreferences_Users REFERENCES dbo.Users (Id),
+    Type     TINYINT NOT NULL,
+    TenantId INT     NOT NULL,
+    Channels TINYINT NOT NULL,  -- flags: 1 InApp, 2 Push, 4 Email, 8 Sms, 16 WhatsApp; 0 = off
+    CONSTRAINT PK_NotificationPreferences PRIMARY KEY (UserId, Type)
+);
+
+-- Key data "Integration": INT-11, a provider the tenant connects; credentials encrypted by the application.
+CREATE TABLE dbo.Integrations
+(
+    TenantId             INT            NOT NULL,
+    Type                 TINYINT        NOT NULL,  -- 1 WhatsApp, 2 Sms, 3 Email, 4 Push, 5 Eta, 6 Paymob, 7 Fawry, 8 Webhooks, 9 His
+    Provider             NVARCHAR(50)   NOT NULL,
+    ProtectedCredentials NVARCHAR(MAX)  NULL,
+    CredentialKeys       NVARCHAR(300)  NOT NULL,
+    IsEnabled            BIT            NOT NULL,
+    Status               TINYINT        NOT NULL,  -- 0 NotConfigured, 1 Healthy, 2 Degraded, 3 Down, 4 Disabled
+    LastSuccessAtUtc     DATETIME2(0)   NULL,
+    LastFailureAtUtc     DATETIME2(0)   NULL,
+    LastError            NVARCHAR(300)  NULL,
+    ConsecutiveFailures  INT            NOT NULL,
+    UpdatedAtUtc         DATETIME2(0)   NOT NULL,
+    CONSTRAINT PK_Integrations PRIMARY KEY (TenantId, Type)
+);
+
+-- INT-09: API clients (OAuth2 client credentials). Only the SHA-256 of the secret is kept.
+CREATE TABLE dbo.ApiClients
+(
+    Id            INT IDENTITY(1,1) NOT NULL CONSTRAINT PK_ApiClients PRIMARY KEY,
+    TenantId      INT           NOT NULL,
+    Name          NVARCHAR(100) NOT NULL,
+    ClientId      NVARCHAR(40)  NOT NULL CONSTRAINT UQ_ApiClients_ClientId UNIQUE,
+    SecretHash    CHAR(64)      NOT NULL,
+    Scopes        NVARCHAR(200) NOT NULL,  -- space-separated
+    IsActive      BIT           NOT NULL,
+    CreatedBy     INT           NOT NULL CONSTRAINT FK_ApiClients_Users REFERENCES dbo.Users (Id),
+    CreatedAtUtc  DATETIME2(0)  NOT NULL,
+    LastUsedAtUtc DATETIME2(0)  NULL
+);
+
+CREATE TABLE dbo.WebhookSubscriptions
+(
+    Id                  INT IDENTITY(1,1) NOT NULL CONSTRAINT PK_WebhookSubscriptions PRIMARY KEY,
+    TenantId            INT            NOT NULL,
+    Url                 NVARCHAR(500)  NOT NULL,
+    Events              NVARCHAR(300)  NOT NULL,  -- comma-separated
+    ProtectedSecret     NVARCHAR(MAX)  NOT NULL,
+    IsActive            BIT            NOT NULL,
+    ConsecutiveFailures INT            NOT NULL,
+    DisabledReason      NVARCHAR(200)  NULL,
+    CreatedAtUtc        DATETIME2(0)   NOT NULL
+);
+CREATE INDEX IX_WebhookSubscriptions_Tenant ON dbo.WebhookSubscriptions (TenantId, IsActive);
+
+-- INT-11: the webhook retry queue and delivery log.
+CREATE TABLE dbo.WebhookDeliveries
+(
+    Id               BIGINT IDENTITY(1,1) NOT NULL CONSTRAINT PK_WebhookDeliveries PRIMARY KEY,
+    TenantId         INT           NOT NULL,
+    SubscriptionId   INT           NOT NULL CONSTRAINT FK_WebhookDeliveries_Subscriptions REFERENCES dbo.WebhookSubscriptions (Id),
+    Event            NVARCHAR(50)  NOT NULL,
+    Payload          NVARCHAR(MAX) NOT NULL,
+    Status           TINYINT       NOT NULL,  -- 1 Pending, 2 Delivered, 3 Failed
+    Attempts         INT           NOT NULL,
+    NextAttemptAtUtc DATETIME2(0)  NOT NULL,
+    LastStatusCode   INT           NULL,
+    LastError        NVARCHAR(300) NULL,
+    CreatedAtUtc     DATETIME2(0)  NOT NULL,
+    DeliveredAtUtc   DATETIME2(0)  NULL
+);
+CREATE INDEX IX_WebhookDeliveries_Due ON dbo.WebhookDeliveries (NextAttemptAtUtc) WHERE Status = 1;
+CREATE INDEX IX_WebhookDeliveries_Log ON dbo.WebhookDeliveries (TenantId, SubscriptionId, Id DESC);
+
+-- INT-10: each import (or dry run) and its file of rejected rows (AC-INT-1).
+CREATE TABLE dbo.ImportJobs
+(
+    Id           INT IDENTITY(1,1) NOT NULL CONSTRAINT PK_ImportJobs PRIMARY KEY,
+    TenantId     INT            NOT NULL,
+    Kind         TINYINT        NOT NULL,  -- 1 Items, 2 OpeningStock, 3 Customers, 4 Suppliers, 5 Prices
+    FileName     NVARCHAR(200)  NOT NULL,
+    BranchId     INT            NULL,
+    DryRun       BIT            NOT NULL,
+    TotalRows    INT            NOT NULL,
+    ValidRows    INT            NOT NULL,
+    InvalidRows  INT            NOT NULL,
+    Imported     INT            NOT NULL,
+    ErrorFile    VARBINARY(MAX) NULL,
+    CreatedBy    INT            NOT NULL CONSTRAINT FK_ImportJobs_Users REFERENCES dbo.Users (Id),
+    CreatedAtUtc DATETIME2(0)   NOT NULL
+);
+CREATE INDEX IX_ImportJobs_Tenant ON dbo.ImportJobs (TenantId, Id DESC);
 -- #endregion

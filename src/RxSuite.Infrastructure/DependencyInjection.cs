@@ -68,6 +68,16 @@ public static class DependencyInjection
         services.AddScoped<IReportRepository, ReportRepository>();
         services.AddScoped<IReportScheduleRepository, ReportScheduleRepository>();
         services.AddScoped<IForecastRepository, ForecastRepository>();
+        services.AddScoped<INotificationRepository, NotificationRepository>();
+        services.AddScoped<IIntegrationRepository, IntegrationRepository>();
+        services.AddScoped<IApiClientRepository, ApiClientRepository>();
+        services.AddScoped<IWebhookRepository, WebhookRepository>();
+        services.AddScoped<IPublicApiRepository, PublicApiRepository>();
+        services.AddScoped<IImportRepository, ImportRepository>();
+        services.AddDataProtection();
+        services.AddSingleton<ISecretProtector, SecretProtector>();
+        services.AddSingleton<IWebhookSender, WebhookSender>();
+        services.AddSingleton<IImportFileReader, ImportFileReader>();
         services.AddSingleton<IReportFileWriter, ReportFileWriter>();
     }
 

@@ -65,6 +65,8 @@ public static class Permissions
     public const string ReportsSchedule = "reports.schedule";    // REP-08: reports sent on a schedule
     public const string AiForecast = "ai.forecast";              // AI-01/04/05: forecasts, ABC/XYZ, dead and slow stock
     public const string AiSuggestions = "ai.suggestions";        // AI-03/06: decide reorder suggestions
+    public const string IntegrationsManage = "integrations.manage"; // INT-09/11: providers, API clients, webhooks, health
+    public const string DataImport = "data.import";              // INT-10: the Excel import wizard
 }
 
 #endregion

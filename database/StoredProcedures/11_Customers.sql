@@ -565,15 +565,16 @@ END
 GO
 -- #endregion
 
--- #region usp_OutboundMessage_Update : the result of one sending attempt
+-- #region usp_OutboundMessage_Update : the result of one sending attempt (the channel changes on an SMS fallback, INT-03)
 CREATE OR ALTER PROCEDURE dbo.usp_OutboundMessage_Update
     @TenantId INT, @MessageId BIGINT, @Status TINYINT, @Attempts INT, @LastError NVARCHAR(300) = NULL,
-    @ProviderMessageId NVARCHAR(100) = NULL, @SentAtUtc DATETIME2(0) = NULL
+    @ProviderMessageId NVARCHAR(100) = NULL, @SentAtUtc DATETIME2(0) = NULL, @Channel TINYINT
 AS
 BEGIN
     SET NOCOUNT ON;
     UPDATE dbo.OutboundMessages
-    SET Status = @Status, Attempts = @Attempts, LastError = @LastError, ProviderMessageId = @ProviderMessageId, SentAtUtc = @SentAtUtc
+    SET Status = @Status, Attempts = @Attempts, LastError = @LastError, ProviderMessageId = @ProviderMessageId, SentAtUtc = @SentAtUtc,
+        Channel = @Channel
     WHERE TenantId = @TenantId AND Id = @MessageId AND Status = 1;   -- a message cancelled meanwhile stays cancelled
 END
 GO

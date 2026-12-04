@@ -50,7 +50,8 @@ public sealed record PlaceOnlineOrderCommand(int TenantId, OrderChannel Channel,
     IReadOnlyList<UploadedImage>? RxImages, string? Note) : ICommand<OrderPlacedDto>;
 
 internal sealed class PlaceOnlineOrderHandler(IOnlineOrderRepository orders, IMessagingRepository messaging, IPrescriptionImageStore store,
-    IAuditTrail audit, IClock clock, BusinessRules rules) : IRequestHandler<PlaceOnlineOrderCommand, OrderPlacedDto>
+    IAuditTrail audit, IClock clock, BusinessRules rules, Integrations.INotifier notifier, Integrations.IWebhookPublisher webhooks)
+    : IRequestHandler<PlaceOnlineOrderCommand, OrderPlacedDto>
 {
     public async Task<Result<OrderPlacedDto>> HandleAsync(PlaceOnlineOrderCommand c, CancellationToken ct)
     {
@@ -95,6 +96,7 @@ internal sealed class PlaceOnlineOrderHandler(IOnlineOrderRepository orders, IMe
         if (c.Fulfilment == Fulfilment.Delivery) await orders.AddCustomerAddressAsync(c.TenantId, patientId, order.Area!, order.Address!, ct);
         await OrderNotifier.NotifyAsync(orders, messaging, order, rules, clock, ct);
         await audit.RecordForAsync(c.TenantId, null, "Online", "OrderPlaced", order.Id, $"{c.Channel}, {order.ItemsTotal:0.00} EGP", ct);
+        await NewOrderEvents.RaiseAsync(order, notifier, webhooks, ct);
 
         return new OrderPlacedDto(order.Id, order.TrackingToken, OrderNotifier.TrackingLink(order, rules), order.Status, order.BranchId,
             order.ItemsTotal, order.DeliveryFee);
@@ -113,7 +115,8 @@ internal sealed class PlaceOnlineOrderHandler(IOnlineOrderRepository orders, IMe
 public sealed record ReceiveWhatsAppMessageCommand(int TenantId, string From, string? Name, string? Text, UploadedImage? Image) : ICommand<long>;
 
 internal sealed class ReceiveWhatsAppMessageHandler(IOnlineOrderRepository orders, IMessagingRepository messaging, IPrescriptionImageStore store,
-    IClock clock, BusinessRules rules) : IRequestHandler<ReceiveWhatsAppMessageCommand, long>
+    IClock clock, BusinessRules rules, Integrations.INotifier notifier, Integrations.IWebhookPublisher webhooks)
+    : IRequestHandler<ReceiveWhatsAppMessageCommand, long>
 {
     public async Task<Result<long>> HandleAsync(ReceiveWhatsAppMessageCommand c, CancellationToken ct)
     {
@@ -137,6 +140,7 @@ internal sealed class ReceiveWhatsAppMessageHandler(IOnlineOrderRepository order
             [], images.Value, c.Text, OrderFiles.NewTrackingToken(), clock.UtcNow);
         await orders.AddAsync(order, ct);
         await OrderNotifier.NotifyAsync(orders, messaging, order, rules, clock, ct);
+        await NewOrderEvents.RaiseAsync(order, notifier, webhooks, ct);
         return order.Id;
     }
 }
@@ -218,6 +222,26 @@ internal sealed class RecordOnlinePaymentHandler(IOnlineOrderRepository orders, 
         await orders.UpdateAsync(order, loaded, ct);
         await audit.RecordForAsync(c.TenantId, null, "Online", "OrderPaid", order.Id, $"{c.Amount:0.00} EGP, {c.Reference}", ct);
         return order.Status;
+    }
+}
+
+#endregion
+
+#region New order: alert the branch and the customer's own systems (BRD 8.16)
+
+internal static class NewOrderEvents
+{
+    /// <summary>INT-01: the pharmacists of the branch (or everyone with the inbox, while unassigned) are alerted; INT-09: webhook.</summary>
+    public static async Task RaiseAsync(OnlineOrder order, Integrations.INotifier notifier, Integrations.IWebhookPublisher webhooks, CancellationToken ct)
+    {
+        await notifier.NotifyAsync(order.TenantId, Domain.Integrations.NotificationType.OnlineOrder, order.BranchId, $"New {order.Channel} order #{order.Id}",
+            order.ItemsTotal > 0 ? $"{order.Lines.Count} item(s), {order.ItemsTotal:0.00} EGP, {order.Fulfilment}." : "A prescription or message to quote.",
+            order.Id, ct: ct);
+        await webhooks.PublishAsync(order.TenantId, Domain.Integrations.WebhookEvents.OnlineOrderCreated, new
+        {
+            orderId = order.Id, order.BranchId, channel = order.Channel.ToString(), fulfilment = order.Fulfilment.ToString(), order.ItemsTotal,
+            order.DeliveryFee, placedAtUtc = order.CreatedAtUtc
+        }, ct);
     }
 }
 

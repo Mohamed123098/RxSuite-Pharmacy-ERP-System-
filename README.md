@@ -42,8 +42,8 @@ This build is the **core slice** the BRD's delivery plan puts first (months 1-6)
 **prescriptions with clinical checks (8.6)**, the **digital controlled-drugs register (8.7)** and
 **multi-branch transfers with HQ views (8.8)**, **insurance with monthly claims (8.10)**, **customers, loyalty
 and credit accounts (8.11)**, **online orders with delivery (8.12)**, the **hospital inpatient pharmacy
-(8.13)**, **reports with the owner's dashboard (8.14)** and **AI demand forecasting with reorder suggestions
-(8.15)**. The section
+(8.13)**, **reports with the owner's dashboard (8.14)**, **AI demand forecasting with reorder suggestions
+(8.15)** and **notifications, a public API, webhooks and Excel imports (8.16)**. The section
 [BRD coverage](#-brd-coverage) lists exactly what is built, what is partial and what is not started.
 
 <table>
@@ -60,12 +60,17 @@ and credit accounts (8.11)**, **online orders with delivery (8.12)**, the **hosp
     <td align="center" colspan="2">🔐<br><b>Controlled drugs</b><br><sub>Append-only register with running balance, signed counts, mismatch alerts, inspector export</sub></td>
     <td align="center" colspan="2">🏬<br><b>Multi-branch</b><br><sub>Transfers with shortages, branch prices, stock matrix, rebalancing, branch comparison</sub></td>
   </tr>
+  <tr>
+    <td align="center" colspan="2">🔔<br><b>Notifications</b><br><sub>Alert centre, per-user channels, WhatsApp with SMS fallback, delivery log</sub></td>
+    <td align="center" colspan="2">🔌<br><b>API and webhooks</b><br><sub>OAuth2 clients, scoped read API, signed webhooks with retries, health monitor</sub></td>
+    <td align="center" colspan="2">📥<br><b>Import wizard</b><br><sub>Excel templates, check first, error file with the reason for every rejected row</sub></td>
+  </tr>
 </table>
 
 | | |
 |---|---|
 | 🧱 **Stack** | .NET 11, ASP.NET Core Web API, SQL Server |
-| 🗄️ **Data access** | Dapper with **stored procedures only**: 102 procedures, no SQL text in C# |
+| 🗄️ **Data access** | Dapper with **stored procedures only**: 265 procedures, no SQL text in C# |
 | 🏗️ **Design** | Clean Architecture, SOLID, twelve named design patterns |
 | 🏬 **Tenancy** | Every table carries `TenantId`; the repositories add it to every call |
 | 📝 **Code style** | Named `#region` blocks, XML summaries, comments that cite the BRD rule |
@@ -109,10 +114,12 @@ RxSuite.sln
 ├─ Directory.Build.props        target framework, nullable, warnings as errors (all projects)
 ├─ Directory.Packages.props     all NuGet versions in one place
 ├─ database/
-│  ├─ 001_Schema.sql            47 tables, keys, constraints, immutable audit and register triggers
+│  ├─ 001_Schema.sql            97 tables, keys, constraints, immutable audit and register triggers
 │  ├─ 002_Seed.sql              plans, roles, permission matrix (BRD section 9), SAMPLE drug database
 │  └─ StoredProcedures/         one file per module, one region per procedure
-├─ docs/assets/                 logo and banner
+├─ docs/
+│  ├─ public-api.md             developer guide: OAuth2, the read API, webhooks and signatures
+│  └─ assets/                   logo and banner
 └─ src/
    ├─ RxSuite.Domain            entities, value rules, FEFO allocator, ETA status flow, BusinessRules
    ├─ RxSuite.Application       use cases (commands/queries), pipeline, repository interfaces
@@ -508,6 +515,61 @@ flowchart LR
 - **ABC/XYZ** (AI-04): A/B/C by the year's sales value (80/15/5%), X/Y/Z by how much weekly demand varies;
   dead stock (no sale in 90 days) and slow stock (over 180 days of cover), as a matrix and a list.
 
+### Notifications, API, webhooks and imports (BRD 8.16)
+
+```mermaid
+flowchart LR
+    subgraph Events
+      E1["📉 Low stock · near expiry"]
+      E2["💵 Shift variance"]
+      E3["🛒 Online order"]
+      E4["🏛️ ETA rejected"]
+      E5["🔌 Integration down"]
+    end
+    Events --> N["🔔 Notifier<br/>who has the permission<br/>and sees the branch"]
+    N --> P{"Each user's channels<br/>(US-INT-1)"}
+    P -->|in app| BELL["🔔 Bell"]
+    P -->|WhatsApp · SMS| Q[("📨 Message queue")]
+    Q -->|WhatsApp fails| SMS["📱 SMS fallback (INT-03)"]
+    Q --> LOG["🧾 Delivery log (BR-INT-1)"]
+    Events --> W["🪝 Webhooks<br/>HMAC-signed · retried"]
+    W --> HM["🩺 Health monitor (INT-11)"]
+    Q --> HM
+    HM -->|3 failures| E5
+    ERP["🏢 Chain ERP"] -->|OAuth2 client credentials| API["🔌 Public API<br/>scopes · per-tenant rate (BR-INT-2)"]
+    XL["📥 Excel / CSV"] --> CHK["✅ Check every row"] -->|valid rows| DB[("💾")]
+    CHK -->|rejected rows + reasons| ERR["📄 Error file (AC-INT-1)"]
+```
+
+- **Notification centre** (INT-01): low stock and near expiry (every morning, per branch), a shift closed
+  over the variance tolerance, a new online order, an ETA rejection, an integration going down and an
+  import finishing. Each goes to the users who hold the matching permission and can see the branch.
+  Each user picks the channels per alert (in app, WhatsApp, SMS, e-mail, push) or switches it off;
+  the same alert is never raised twice for the same day and branch.
+- **WhatsApp and SMS** (INT-02, INT-03): every outbound message carries its Business API template name
+  (Arabic and English text kept with it). When WhatsApp refuses a message, the same message is queued
+  again as an SMS, and the log says why.
+- **Delivery log** (BR-INT-1): every alert, per user and channel, with the message queue's own status
+  (queued, sent, delivered, failed), or "no provider" for a channel nothing is connected to.
+- **Integration settings and health** (INT-11): credentials are stored encrypted (ASP.NET Data
+  Protection) and the screen only shows which fields are filled. Each integration records its last
+  success and error; three failures in a row mark it down and alert the owners. The screen also
+  shows how many messages and webhooks are waiting or failed.
+- **Public API** (INT-09, BR-INT-2): the owner creates clients with scopes; a client swaps its id and
+  secret for a one-hour token (OAuth2 client credentials) and reads items, stock, sales, customers and
+  online orders, 500 rows a page at most. Only Pro and Enterprise plans have the API; the rate limit is
+  per pharmacy (120 or 600 a minute). The token cannot reach staff endpoints, and revoking a client
+  stops it at once. The [developer guide](docs/public-api.md) describes it all.
+- **Webhooks** (INT-09): `sale.created`, `online_order.created`, `shift.closed` and `stock.low`, each
+  signed with HMAC-SHA256 and retried after 1, 5, 30, 120, 360 and 720 minutes. Only `https` to a
+  public host; the sender refuses private addresses and redirects. After 20 failures the endpoint is
+  switched off and the owner told.
+- **Import wizard** (INT-10, AC-INT-1): an Excel template per kind (items, opening stock with batches,
+  customers, suppliers, prices). The upload is checked first: barcodes by their GTIN check digit, codes
+  and barcodes against the catalogue and the rest of the file, dates, numbers (Arabic digits too),
+  expiry in the future. Importing then loads the valid rows and gives an Excel file listing every
+  rejected row with its row number and reasons.
+
 ---
 
 ## 🧩 Design patterns
@@ -618,11 +680,16 @@ A use case lives in one file with the regions `Command`/`Query`, `Validator`, `H
 | ⏰ Report schedules | `GET/POST /api/reports/schedules`, `POST /api/reports/schedules/{id}/send-now`, `.../disable` |
 | 🔗 Webhooks | `POST /api/webhooks/whatsapp/{tenantId}`, `POST /api/webhooks/online-payment` (shared-secret header) |
 | 🛡️ Privacy | `GET /api/customers/{id}/data-export`, `POST /api/customers/{id}/anonymise` |
+| 🔔 Notifications | `GET /api/notifications?unreadOnly=`, `POST /api/notifications/read`, `GET/PUT /api/notifications/preferences`, `GET /api/notifications/log?from=&to=&type=` |
+| 🔌 Integrations | `GET /api/integrations/health`, `PUT /api/integrations/{type}`, `GET/POST /api/integrations/api-clients`, `POST .../api-clients/{id}/revoke`, `GET/POST /api/integrations/webhooks`, `POST .../webhooks/{id}/deactivate`, `GET .../webhooks/deliveries`, `POST .../webhooks/deliveries/{id}/retry` |
+| 📥 Imports | `GET /api/imports/templates/{kind}`, `POST /api/imports/{kind}?dryRun=&branchId=` (multipart file), `GET /api/imports`, `GET /api/imports/{jobId}/errors` |
+| 🧩 Public API (OAuth2) | `POST /api/public/oauth/token`, `GET /api/public/v1/items`, `.../stock`, `.../sales`, `.../customers`, `.../orders` ([guide](docs/public-api.md)) |
 | 🔐 Controlled register | `GET /api/controlled-register`, `GET /api/controlled-register/export`, `GET /api/controlled-register/monthly-summary`, `GET /api/controlled-register/status`, `POST /api/controlled-register/balance-checks`, `POST /api/controlled-register/{entryId}/corrections` |
 
 ⏱️ **Background jobs** (`Api/BackgroundJobs`): nightly subscription status refresh, quarantine of
 expired batches and expiry of points; ETA queue submission every 30 seconds; refill reminders and the
-WhatsApp/SMS queue every minute.
+WhatsApp/SMS queue every minute, followed by due webhooks; the nightly run ends with the low-stock and
+near-expiry alerts.
 
 ---
 
@@ -645,7 +712,7 @@ WhatsApp/SMS queue every minute.
 | 8.13 | Hospital | 🟡 Core built |
 | 8.14 | Reports | 🟡 Core built |
 | 8.15 | AI | 🟢 Built |
-| 8.16 | Integrations | ⚪ Not started |
+| 8.16 | Integrations | 🟡 Core built |
 
 <details open>
 <summary><b>✅ Built</b> (rules enforced and checked)</summary>
@@ -669,6 +736,7 @@ WhatsApp/SMS queue every minute.
 | 8.13 Hospital | HSP-02, HSP-03, HSP-04, HSP-06, HSP-07, HSP-09; BR-HSP-1, 2; AC-HSP-1; US-HSP-2 |
 | 8.14 Reports | REP-01, REP-02, REP-05; BR-REP-1, 2; AC-REP-1; US-REP-2, US-REP-3 |
 | 8.15 AI | AI-01 to AI-06; BR-AI-1, 2; AC-AI-1; US-AI-1, US-AI-2 |
+| 8.16 Integrations | INT-01, INT-03, INT-09, INT-10, INT-11; BR-INT-1, 2; AC-INT-1; US-INT-1, 2, 3 |
 
 </details>
 
@@ -754,6 +822,14 @@ WhatsApp/SMS queue every minute.
 - REP-07 exports Excel and CSV; **no PDF** yet. Category is a grouping, not a filter.
 - REP-08 sends by WhatsApp or SMS (no e-mail gateway) and only the summary can be scheduled.
 - REP-10 the dashboard API is one compact call for a phone; the screens are part of the React template.
+- INT-01 push and e-mail are channels a user can choose, but no push service or e-mail gateway is
+  connected yet: the log shows them as "no provider". The bell is an API; its screen is in the React template.
+- INT-02 every message carries its WhatsApp template name and Arabic/English text, but the templates still
+  have to be registered with Meta and **the WhatsApp Business adapter is not written**
+  (`UnconfiguredMessageGateway`), and no SMS provider is connected either.
+- INT-04 subscription payments arrive by webhook and online orders use the payment port, but **no Paymob
+  or Fawry adapter is written**.
+- INT-11 credentials are saved and health is tracked; there is no "test connection" button yet.
 - BR-CTL-1 controlled sales need the logged-in pharmacist and the patient's national ID on the server;
   the offline terminal itself is not built.
 
@@ -766,8 +842,8 @@ WhatsApp/SMS queue every minute.
 
 SUB-02, 05, 07-10, 13-18 · USR-05, 06, 08, 09, 13, 14 · POS-06 (always blocks), 08, 11, 12,
 17-21 · INV-03, 10, 11, 13-16 · PUR-02, 05, 08, 09, 11-13 · ACC-01, 02, 08-13 · HSP-05 (ward stock
-requests, floor stock and par levels), HSP-10 (crash carts) · REP-09 (custom report builder) · and the
-whole of 8.16 Integrations.
+requests, floor stock and par levels), HSP-10 (crash carts) · REP-09 (custom report builder) · INT-05 (card
+terminals), INT-06 (distributors), INT-07 (insurer/TPA connections), INT-08 (HL7 and FHIR).
 
 </details>
 
@@ -872,6 +948,23 @@ whole of 8.16 Integrations.
     but not yet ordered is not suggested again.
 40. **AI roles** (seed): owners, branch managers and inventory clerks see forecasts and decide
     suggestions; ordering them needs the purchase-order permission.
+41. **Alerts go by permission, not by role name**: low stock and near expiry to whoever sees the
+    inventory, shift variance to whoever may override at the till, online orders to whoever handles
+    them, ETA rejections to whoever manages ETA, and integration failures to the owners. Each user's
+    branches are respected. Without a choice of their own, users get alerts in the app only, and
+    integration failures also by WhatsApp.
+42. **Staff alerts ignore the customer quiet hours** (like reports), and go to the mobile on the user's
+    record.
+43. **The public API is read-only** in this version and starts with five scopes. Writing (orders,
+    prices) can follow on the same clients and tokens.
+44. **API limits** (`BusinessRules.Integrations`): Pro 120 and Enterprise 600 requests a minute per
+    pharmacy, tokens last an hour, at most 10 webhooks and 5,000 rows per import file.
+45. **An import is all-or-nothing per row, not per file**: valid rows go in even when others are
+    rejected (AC-INT-1). A row that would duplicate an existing code, barcode, mobile or national ID is
+    rejected, never merged. Opening stock enters as its own movement type, so it is not mistaken for a
+    purchase.
+46. **Import roles** (seed): owners, branch managers and inventory clerks import; only owners manage
+    integrations, API clients and webhooks.
 
 ---
 
@@ -884,7 +977,7 @@ whole of 8.16 Integrations.
 | Check | Result |
 |---|---|
 | Compile | ✅ Warning-free on the .NET 10 SDK with stand-ins for Dapper and Microsoft.Data.SqlClient (the .NET 11 SDK and NuGet were not reachable where this was built) |
-| Behaviour | ✅ 455 checks of the use cases and domain rules pass against in-memory repositories |
+| Behaviour | ✅ 496 checks of the use cases and domain rules pass against in-memory repositories |
 | HTTP | ✅ Run end to end with in-memory repositories: sign-up, login, token, permissions, sale, return, shift report, webhook, background jobs |
 | SQL syntax | ✅ Scripts pass a T-SQL syntax parser; every procedure name and parameter matches its C# call |
 | Build on .NET 11 | ❌ Not done |

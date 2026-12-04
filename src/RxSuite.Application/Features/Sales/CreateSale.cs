@@ -101,7 +101,7 @@ internal sealed class CreateSaleHandler(
     IDispensingPlanner dispensing, IPrescriptionRepository prescriptions, IDispenseRepository dispenses,
     IControlledRegisterRepository register, IBranchItemSettingRepository branchSettings, IInsuranceAtTill insuranceAtTill,
     IInsuranceRepository insurance, IClaimRepository claims, ICustomerAtTill customerAtTill, IAuditTrail audit,
-    ICurrentUser currentUser, IClock clock, BusinessRules rules)
+    ICurrentUser currentUser, IClock clock, BusinessRules rules, Integrations.IWebhookPublisher webhooks)
     : IRequestHandler<CreateSaleCommand, SaleReceiptDto>
 {
     public async Task<Result<SaleReceiptDto>> HandleAsync(CreateSaleCommand c, CancellationToken ct)
@@ -287,6 +287,16 @@ internal sealed class CreateSaleHandler(
         #region 9. The customer's points, account and refill reminders (BRD 8.11)
 
         var customerReceipt = await customerAtTill.RecordSaleAsync(customer.Value, sale, c.RedeemPoints, plan.Value, itemsById, ct);
+
+        #endregion
+
+        #region 10. The chain's own systems (BRD 8.16 INT-09)
+
+        await webhooks.PublishAsync(currentUser.TenantId, Domain.Integrations.WebhookEvents.SaleCreated, new
+        {
+            saleId = sale.Id, sale.BranchId, sale.Total, sale.VatTotal, sale.SoldAtUtc, customerId = sale.PatientId,
+            lines = sale.Lines.Select(l => new { l.ItemId, l.ItemName, l.Quantity, unit = l.UnitType.ToString(), l.LineTotal })
+        }, ct);
 
         #endregion
 

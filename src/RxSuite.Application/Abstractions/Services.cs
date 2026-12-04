@@ -129,7 +129,28 @@ public sealed record MessageSendResult(MessageOutcome Outcome, string? ProviderM
 /// <summary>PORT to a WhatsApp Business or SMS provider. One adapter per provider.</summary>
 public interface IMessageGateway
 {
-    Task<MessageSendResult> SendAsync(RxSuite.Domain.Customers.MessageChannel channel, string mobile, string body, CancellationToken ct);
+    /// <param name="template">INT-02: the approved WhatsApp template (ignored by SMS); the body is its rendered text.</param>
+    Task<MessageSendResult> SendAsync(RxSuite.Domain.Customers.MessageChannel channel, string mobile, string body, string template, CancellationToken ct);
+}
+
+/// <summary>PORT. Encrypts the secrets the application must read back later (provider credentials, webhook signing secrets).</summary>
+public interface ISecretProtector
+{
+    string Protect(string plain);
+    string Unprotect(string protectedText);
+}
+
+/// <summary>PORT. Posts one signed webhook event to a customer's address (INT-09).</summary>
+public interface IWebhookSender
+{
+    Task<RxSuite.Application.Features.Integrations.WebhookSendResult> SendAsync(string url, string eventName, string payload, string signature,
+        long deliveryId, CancellationToken ct);
+}
+
+/// <summary>PORT. Reads the first sheet of an Excel workbook (.xlsx) or a CSV into named columns (INT-10).</summary>
+public interface IImportFileReader
+{
+    RxSuite.Application.Features.Integrations.ImportSheet Read(byte[] content, string fileName);
 }
 
 #endregion

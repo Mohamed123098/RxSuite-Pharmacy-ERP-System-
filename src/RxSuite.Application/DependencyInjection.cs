@@ -69,6 +69,9 @@ public static class DependencyInjection
         services.AddScoped<IDispensingPlanner, DispensingPlanner>();
         services.AddScoped<IInsuranceAtTill, InsuranceAtTill>();
         services.AddScoped<ICustomerAtTill, CustomerAtTill>();
+        services.AddScoped<Features.Integrations.INotifier, Features.Integrations.Notifier>();
+        services.AddScoped<Features.Integrations.IIntegrationHealth, Features.Integrations.IntegrationHealth>();
+        services.AddScoped<Features.Integrations.IWebhookPublisher, Features.Integrations.WebhookPublisher>();
     }
 
     #endregion

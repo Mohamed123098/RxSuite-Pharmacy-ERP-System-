@@ -86,8 +86,8 @@ if (app.Environment.IsDevelopment())
 
 app.UseHttpsRedirection();
 app.UseCors(WebClientPolicy);
-app.UseRateLimiter();
 app.UseAuthentication();
+app.UseRateLimiter();   // after authentication: the public API is limited per tenant (BR-INT-2)
 app.UseAuthorization();
 app.MapControllers();
 
