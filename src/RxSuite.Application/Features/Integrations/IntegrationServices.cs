@@ -61,7 +61,7 @@ internal sealed class Notifier(INotificationRepository notifications, IMessaging
         var messages = list.SelectMany(x => x.N.Deliveries
                 .Where(d => d.Status == DeliveryStatus.Queued)
                 .Select(d => OutboundMessage.QueueAlert(tenantId, d.Channel == NotificationChannels.WhatsApp ? MessageChannel.WhatsApp : MessageChannel.Sms,
-                    x.R.Mobile!, text, x.N.Id, clock.UtcNow)))
+                    x.R.Mobile!, text, x.N.Id, clock.UtcNow, [title, string.IsNullOrWhiteSpace(body) ? title : body])))   // INT-02: "{{1}} - {{2}}"
             .ToList();
         if (messages.Count > 0) await messaging.AddMessagesAsync(messages, ct);
         return list.Count;

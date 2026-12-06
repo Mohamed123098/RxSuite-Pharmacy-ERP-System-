@@ -246,20 +246,33 @@ internal sealed class MessagingRepository(IDbSession session, ICurrentUser curre
             messages[0].CreatedAtUtc,
             MessagesJson = Json(messages.Select((m, i) => new
             {
-                Ordinal = i, m.TenantId, m.PatientId, Channel = (byte)m.Channel, m.Mobile, m.Body, Purpose = (byte)m.Purpose, m.ReferenceId
+                Ordinal = i, m.TenantId, m.PatientId, Channel = (byte)m.Channel, m.Mobile, m.Body, Purpose = (byte)m.Purpose, m.ReferenceId,
+                m.TemplateParametersJson
             }))
         }, ct);
 
         foreach (var row in ids) messages[row.Ordinal].AssignId(row.Id);
     }
 
-    public Task<IReadOnlyList<OutboundMessage>> GetQueuedMessagesAsync(int max, bool staffOnly, CancellationToken ct) =>
-        QueryAsync<OutboundMessage>("dbo.usp_OutboundMessage_GetQueued", new { Max = max, StaffOnly = staffOnly }, ct);
+    public Task<IReadOnlyList<OutboundMessage>> GetQueuedMessagesAsync(int max, bool staffOnly, DateTime nowUtc, CancellationToken ct) =>
+        QueryAsync<OutboundMessage>("dbo.usp_OutboundMessage_GetQueued", new { Max = max, StaffOnly = staffOnly, NowUtc = nowUtc }, ct);
 
     public Task UpdateMessageAsync(OutboundMessage m, CancellationToken ct) =>
         ExecuteAsync("dbo.usp_OutboundMessage_Update", new
         {
-            m.TenantId, MessageId = m.Id, Status = (byte)m.Status, m.Attempts, m.LastError, m.ProviderMessageId, m.SentAtUtc, Channel = (byte)m.Channel
+            m.TenantId, MessageId = m.Id, Status = (byte)m.Status, m.Attempts, m.LastError, m.ProviderMessageId, m.SentAtUtc, Channel = (byte)m.Channel,
+            m.NextAttemptAtUtc
+        }, ct);
+
+    public async Task<OutboundMessage?> GetMessageByProviderIdAsync(string providerMessageId, CancellationToken ct) =>
+        (await QueryAsync<OutboundMessage>("dbo.usp_OutboundMessage_GetByProviderId", new { ProviderMessageId = providerMessageId }, ct))
+        .SingleOrDefault();
+
+    public Task ApplyProviderStatusAsync(OutboundMessage m, CancellationToken ct) =>
+        ExecuteAsync("dbo.usp_OutboundMessage_ApplyProviderStatus", new
+        {
+            m.TenantId, MessageId = m.Id, Status = (byte)m.Status, Channel = (byte)m.Channel, m.Attempts, m.LastError, m.ProviderMessageId,
+            m.SentAtUtc, m.DeliveredAtUtc, m.ReadAtUtc, m.NextAttemptAtUtc
         }, ct);
 
     private sealed class NewMessageRow

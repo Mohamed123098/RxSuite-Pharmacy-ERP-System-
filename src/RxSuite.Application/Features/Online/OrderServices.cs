@@ -130,34 +130,57 @@ internal static class OrderNotifier
         var contact = await orders.GetCustomerContactAsync(order.TenantId, order.PatientId, ct);
         if (contact is null || contact.IsAnonymised || string.IsNullOrWhiteSpace(contact.Mobile)) return;
 
-        var body = TextFor(order, TrackingLink(order, rules));
-        if (body is null) return;
+        var update = UpdateFor(order, TrackingLink(order, rules));
+        if (update is null) return;
+        // INT-02: on WhatsApp the approved "order update" template carries the order number, what happened and a link.
         await messaging.AddMessagesAsync([OutboundMessage.Queue(order.TenantId, order.PatientId, MessageChannel.WhatsApp, contact.Mobile,
-            body, MessagePurpose.OrderUpdate, order.Id, clock.UtcNow)], ct);
+            update.Body, MessagePurpose.OrderUpdate, order.Id, clock.UtcNow,
+            [order.Id.ToString(CultureInfo.InvariantCulture), update.Happened, update.Link])], ct);
     }
 
     public static string TrackingLink(OnlineOrder order, BusinessRules rules) =>
         string.Format(CultureInfo.InvariantCulture, rules.Online.TrackingLinkTemplate, order.TrackingToken);
 
-    private static string? TextFor(OnlineOrder o, string link)
+    /// <param name="Body">The whole message, sent as is by SMS.</param>
+    /// <param name="Happened">The status in a few words, for the template's second variable.</param>
+    /// <param name="Link">The tracking page, or the payment page when the customer pays online.</param>
+    private sealed record Update(string Body, string Happened, string Link);
+
+    private static Update? UpdateFor(OnlineOrder o, string link)
     {
         var total = o.Total.ToString("0.00", CultureInfo.InvariantCulture);
         return o.Status switch
         {
-            OrderStatus.New => $"استلمنا طلبك رقم {o.Id}، وهنراجعه ونرد عليك حالًا. تابع الطلب من هنا: {link}",
+            OrderStatus.New => new($"استلمنا طلبك رقم {o.Id}، وهنراجعه ونرد عليك حالًا. تابع الطلب من هنا: {link}",
+                "استلمناه وهنراجعه ونرد عليك حالًا", link),
             OrderStatus.Quoted when o.PaymentMethod == OrderPaymentMethod.Online && o.PaymentLink is not null =>
-                $"طلبك رقم {o.Id} جاهز بإجمالي {total} جنيه. ادفع من هنا عشان نبدأ التجهيز: {o.PaymentLink}",
-            OrderStatus.Quoted => $"طلبك رقم {o.Id} جاهز بإجمالي {total} جنيه. رد بـ \"تمام\" للتأكيد. التفاصيل: {link}",
-            OrderStatus.Confirmed => $"تم تأكيد طلبك رقم {o.Id} وبنجهزه دلوقتي.",
-            OrderStatus.Ready when o.Fulfilment == Fulfilment.Pickup => $"طلبك رقم {o.Id} جاهز للاستلام من الفرع.",
-            OrderStatus.OutForDelivery =>
-                $"طلبك رقم {o.Id} خرج مع المندوب" + (o.EtaMinutes is { } eta ? $" ويوصلك خلال حوالي {eta} دقيقة." : ".")
-                + (o.AmountToCollect > 0 ? $" المطلوب عند الاستلام {total} جنيه." : string.Empty),
-            OrderStatus.Delivered => $"تم توصيل طلبك رقم {o.Id}. يسعدنا تقييمك للخدمة من هنا: {link}",
-            OrderStatus.Cancelled => $"تم إلغاء طلبك رقم {o.Id}: {o.CancelReason}"
-                + (o.PaymentStatus is OrderPaymentStatus.RefundPending or OrderPaymentStatus.Refunded ? " وهيرجعلك المبلغ على نفس وسيلة الدفع." : string.Empty),
+                new($"طلبك رقم {o.Id} جاهز بإجمالي {total} جنيه. ادفع من هنا عشان نبدأ التجهيز: {o.PaymentLink}",
+                    $"جاهز بإجمالي {total} جنيه، ادفع من الرابط عشان نبدأ التجهيز", o.PaymentLink),
+            OrderStatus.Quoted => new($"طلبك رقم {o.Id} جاهز بإجمالي {total} جنيه. رد بـ \"تمام\" للتأكيد. التفاصيل: {link}",
+                $"جاهز بإجمالي {total} جنيه، رد بكلمة تمام للتأكيد", link),
+            OrderStatus.Confirmed => new($"تم تأكيد طلبك رقم {o.Id} وبنجهزه دلوقتي.", "تم تأكيده وبنجهزه دلوقتي", link),
+            OrderStatus.Ready when o.Fulfilment == Fulfilment.Pickup => new($"طلبك رقم {o.Id} جاهز للاستلام من الفرع.", "جاهز للاستلام من الفرع", link),
+            OrderStatus.OutForDelivery => OutForDelivery(o, total, link),
+            OrderStatus.Delivered => new($"تم توصيل طلبك رقم {o.Id}. يسعدنا تقييمك للخدمة من هنا: {link}", "تم توصيله، ويسعدنا تقييمك للخدمة", link),
+            OrderStatus.Cancelled => Cancelled(o, link),
             _ => null
         };
+    }
+
+    private static Update OutForDelivery(OnlineOrder o, string total, string link)
+    {
+        var happened = "خرج مع المندوب" + (o.EtaMinutes is { } eta ? $" ويوصلك خلال حوالي {eta} دقيقة" : string.Empty)
+                       + (o.AmountToCollect > 0 ? $"، والمطلوب عند الاستلام {total} جنيه" : string.Empty);
+        return new($"طلبك رقم {o.Id} {happened}.", happened, link);
+    }
+
+    private static Update Cancelled(OnlineOrder o, string link)
+    {
+        var happened = $"تم إلغاؤه: {o.CancelReason}"
+                       + (o.PaymentStatus is OrderPaymentStatus.RefundPending or OrderPaymentStatus.Refunded ? "، وهيرجعلك المبلغ على نفس وسيلة الدفع" : string.Empty);
+        return new($"تم إلغاء طلبك رقم {o.Id}: {o.CancelReason}"
+                   + (o.PaymentStatus is OrderPaymentStatus.RefundPending or OrderPaymentStatus.Refunded ? " وهيرجعلك المبلغ على نفس وسيلة الدفع." : string.Empty),
+            happened, link);
     }
 }
 

@@ -143,7 +143,7 @@ internal static class ScheduledReports
 
         var body = Compose(schedule.Name, branchName, period, data, rules.Inventory.NearExpiryDays);
         var messages = schedule.Recipients
-            .Select(m => OutboundMessage.QueueToStaff(schedule.TenantId, schedule.Channel, m, body, schedule.Id, nowUtc))
+            .Select(m => OutboundMessage.QueueToStaff(schedule.TenantId, schedule.Channel, m, body, schedule.Id, nowUtc, [schedule.Name, body]))
             .ToList();
         await messaging.AddMessagesAsync(messages, ct);
         return messages.Count;

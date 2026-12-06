@@ -6,8 +6,13 @@ using RxSuite.Domain.Integrations;
 // In-memory stand-ins for the BRD 8.16 repositories (16_Integrations.sql), a webhook sender that
 // records what it would post, and a reversible secret protector.
 partial class Db : INotificationRepository, IIntegrationRepository, IApiClientRepository, IWebhookRepository, IPublicApiRepository, IImportRepository,
-    IWebhookSender, ISecretProtector
+    IWebhookSender, ISecretProtector, IWhatsAppMediaDownloader
 {
+    public Dictionary<string, RxSuite.Application.Features.Online.UploadedImage> WhatsAppMedia = new();
+    Task<RxSuite.Application.Features.Online.UploadedImage?> IWhatsAppMediaDownloader.DownloadAsync(int tenantId, string mediaId, CancellationToken ct) =>
+        Task.FromResult(WhatsAppMedia.GetValueOrDefault(mediaId));
+    Task<Integration?> IIntegrationRepository.GetByExternalIdAsync(IntegrationType type, string externalId, CancellationToken ct) =>
+        Task.FromResult(IntegrationRows.FirstOrDefault(i => i.Type == type && i.ExternalId == externalId));
     public List<Notification> Notifications = new(); public Dictionary<(int User, NotificationType Type), NotificationChannels> Prefs = new();
     public List<Integration> IntegrationRows = new(); public List<ApiClient> ApiClients = new(); public List<WebhookSubscription> Hooks = new();
     public List<WebhookDelivery> HookDeliveries = new(); public List<(string Url, string Event, string Payload, string Signature)> Posted = new();

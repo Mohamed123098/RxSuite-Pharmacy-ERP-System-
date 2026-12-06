@@ -7,6 +7,7 @@ using RxSuite.Application;
 using RxSuite.Application.Abstractions;
 using RxSuite.Domain.Rules;
 using RxSuite.Infrastructure;
+using RxSuite.Infrastructure.Messaging;
 using RxSuite.Infrastructure.Services;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -60,7 +61,8 @@ builder.Services.AddApplication();
 builder.Services.AddInfrastructure(
     builder.Configuration.GetConnectionString("Default")
     ?? throw new InvalidOperationException("Connection string 'Default' is not configured."),
-    builder.Configuration.GetSection(PrescriptionImageOptions.SectionName).Get<PrescriptionImageOptions>());
+    builder.Configuration.GetSection(PrescriptionImageOptions.SectionName).Get<PrescriptionImageOptions>(),
+    builder.Configuration.GetSection(MessagingOptions.SectionName).Get<MessagingOptions>());
 
 #endregion
 

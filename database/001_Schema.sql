@@ -1070,14 +1070,19 @@ CREATE TABLE dbo.OutboundMessages
     Body              NVARCHAR(1000) NOT NULL,
     Purpose           TINYINT        NOT NULL,  -- 1 RefillReminder, 2 Campaign, 3 OrderUpdate, 4 Report, 5 Alert
     ReferenceId       BIGINT         NOT NULL,
-    Status            TINYINT        NOT NULL,  -- 1 Queued, 2 Sent, 3 Failed, 4 Cancelled
+    Status            TINYINT        NOT NULL,  -- 1 Queued, 2 Sent, 3 Failed, 4 Cancelled, 5 Delivered, 6 Read (BR-INT-1)
     Attempts          INT            NOT NULL CONSTRAINT DF_OutboundMessages_Attempts DEFAULT (0),
     LastError         NVARCHAR(300)  NULL,
-    ProviderMessageId NVARCHAR(100)  NULL,
+    ProviderMessageId NVARCHAR(100)  NULL,  -- WhatsApp: the wamid its status callbacks name
     CreatedAtUtc      DATETIME2(0)   NOT NULL,
-    SentAtUtc         DATETIME2(0)   NULL
+    SentAtUtc         DATETIME2(0)   NULL,
+    DeliveredAtUtc    DATETIME2(0)   NULL,
+    ReadAtUtc         DATETIME2(0)   NULL,
+    NextAttemptAtUtc  DATETIME2(0)   NULL,  -- waits until then (no provider yet for the pharmacy)
+    TemplateParametersJson NVARCHAR(2000) NULL  -- INT-02: the WhatsApp template's variables, in order
 );
-CREATE INDEX IX_OutboundMessages_Queue ON dbo.OutboundMessages (Status, Id) WHERE Status = 1;
+CREATE INDEX IX_OutboundMessages_Queue ON dbo.OutboundMessages (Status, Id) INCLUDE (NextAttemptAtUtc) WHERE Status = 1;
+CREATE INDEX IX_OutboundMessages_Provider ON dbo.OutboundMessages (ProviderMessageId) WHERE ProviderMessageId IS NOT NULL;
 CREATE INDEX IX_OutboundMessages_Reference ON dbo.OutboundMessages (TenantId, Purpose, ReferenceId);
 
 -- CRM-07.
@@ -1542,6 +1547,7 @@ CREATE TABLE dbo.Integrations
     Provider             NVARCHAR(50)   NOT NULL,
     ProtectedCredentials NVARCHAR(MAX)  NULL,
     CredentialKeys       NVARCHAR(300)  NOT NULL,
+    ExternalId           NVARCHAR(100)  NULL,  -- the provider's id for the account (WhatsApp phone number id): routes its webhooks
     IsEnabled            BIT            NOT NULL,
     Status               TINYINT        NOT NULL,  -- 0 NotConfigured, 1 Healthy, 2 Degraded, 3 Down, 4 Disabled
     LastSuccessAtUtc     DATETIME2(0)   NULL,
@@ -1551,6 +1557,8 @@ CREATE TABLE dbo.Integrations
     UpdatedAtUtc         DATETIME2(0)   NOT NULL,
     CONSTRAINT PK_Integrations PRIMARY KEY (TenantId, Type)
 );
+-- One pharmacy per WhatsApp number: an incoming message must reach exactly one tenant.
+CREATE UNIQUE INDEX UX_Integrations_External ON dbo.Integrations (Type, ExternalId) WHERE ExternalId IS NOT NULL;
 
 -- INT-09: API clients (OAuth2 client credentials). Only the SHA-256 of the secret is kept.
 CREATE TABLE dbo.ApiClients

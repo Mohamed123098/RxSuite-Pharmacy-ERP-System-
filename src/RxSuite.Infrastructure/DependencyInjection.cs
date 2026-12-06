@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using RxSuite.Application.Abstractions;
+using RxSuite.Infrastructure.Messaging;
 using RxSuite.Infrastructure.Persistence.Connection;
 using RxSuite.Infrastructure.Persistence.Repositories;
 using RxSuite.Infrastructure.Services;
@@ -13,13 +14,14 @@ namespace RxSuite.Infrastructure;
 public static class DependencyInjection
 {
     public static IServiceCollection AddInfrastructure(this IServiceCollection services, string connectionString,
-        PrescriptionImageOptions? prescriptionImages = null)
+        PrescriptionImageOptions? prescriptionImages = null, MessagingOptions? messaging = null)
     {
         if (string.IsNullOrWhiteSpace(connectionString))
             throw new ArgumentException("The database connection string is missing.", nameof(connectionString));
 
         AddPersistence(services, connectionString);
         AddServices(services, prescriptionImages ?? new PrescriptionImageOptions());
+        AddMessaging(services, messaging ?? new MessagingOptions());
         return services;
     }
 
@@ -91,9 +93,27 @@ public static class DependencyInjection
         services.AddSingleton<ISecretHasher, SecretHasher>();
         services.AddSingleton<IEtaGateway, UnconfiguredEtaGateway>();
         services.AddSingleton<IInsuranceEligibilityGateway, UnconfiguredInsuranceEligibilityGateway>();
-        services.AddSingleton<IMessageGateway, UnconfiguredMessageGateway>();
         services.AddSingleton<IOnlinePaymentGateway, UnconfiguredOnlinePaymentGateway>();
         services.AddSingleton<IPrescriptionImageStore>(new EncryptedFilePrescriptionImageStore(prescriptionImages));
+    }
+
+    #endregion
+
+    #region Messaging (INT-02, INT-03)
+
+    /// <summary>
+    /// WhatsApp (Meta Cloud API) and SMS (SMS Misr). Scoped like the repositories they read each pharmacy's
+    /// accounts from; the HTTP clients come from the factory, with a short timeout so one slow provider
+    /// cannot hold up the queue.
+    /// </summary>
+    private static void AddMessaging(IServiceCollection services, MessagingOptions options)
+    {
+        services.AddSingleton(options);
+        services.AddHttpClient<WhatsAppCloudClient>(http => http.Timeout = TimeSpan.FromSeconds(15));
+        services.AddHttpClient<SmsMisrClient>(http => http.Timeout = TimeSpan.FromSeconds(15));
+        services.AddScoped<MessagingAccounts>();
+        services.AddScoped<IMessageGateway, ProviderMessageGateway>();
+        services.AddScoped<IWhatsAppMediaDownloader, WhatsAppMediaDownloader>();
     }
 
     #endregion

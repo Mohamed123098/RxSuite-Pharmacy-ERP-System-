@@ -156,6 +156,9 @@ public sealed class CustomerRules
 
     /// <summary>A message is given up after this many failed attempts.</summary>
     public int MessageMaxAttempts { get; init; } = 5;
+
+    /// <summary>How long a message waits before trying again when its pharmacy has no provider for the channel yet.</summary>
+    public int UnconfiguredRetryMinutes { get; init; } = 30;
 }
 
 /// <summary>BRD 8.12 online orders.</summary>

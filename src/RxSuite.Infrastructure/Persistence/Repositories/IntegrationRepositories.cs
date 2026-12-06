@@ -101,9 +101,12 @@ internal sealed class IntegrationRepository(IDbSession session, ICurrentUser cur
     public Task SaveAsync(Integration i, CancellationToken ct) =>
         ExecuteAsync("dbo.usp_Integration_Save", new
         {
-            i.TenantId, Type = (byte)i.Type, i.Provider, i.ProtectedCredentials, i.CredentialKeys, i.IsEnabled, Status = (byte)i.Status, i.LastSuccessAtUtc,
+            i.TenantId, Type = (byte)i.Type, i.Provider, i.ProtectedCredentials, i.CredentialKeys, i.ExternalId, i.IsEnabled, Status = (byte)i.Status, i.LastSuccessAtUtc,
             i.LastFailureAtUtc, i.LastError, i.ConsecutiveFailures, i.UpdatedAtUtc
         }, ct);
+
+    public async Task<Integration?> GetByExternalIdAsync(IntegrationType type, string externalId, CancellationToken ct) =>
+        (await QueryAsync<Integration>("dbo.usp_Integration_GetByExternalId", new { Type = (byte)type, ExternalId = externalId }, ct)).SingleOrDefault();
 
     public Task<IReadOnlyList<QueueHealthRow>> GetQueuesAsync(DateTime nowUtc, CancellationToken ct) =>
         QueryAsync<QueueHealthRow>("dbo.usp_Integration_GetQueues", Scoped(new { NowUtc = nowUtc }), ct);

@@ -893,3 +893,20 @@ Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet
 ###
 GET {{host}}/api/imports/1/errors
 Authorization: Bearer {{token}}
+
+### 97. INT-02: connect the pharmacy's WhatsApp number (Meta Cloud API; see docs/whatsapp-setup.md)
+PUT {{host}}/api/integrations/WhatsApp
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "provider": "Meta Cloud API", "credentials": { "phoneNumberId": "PHONE_NUMBER_ID", "accessToken": "SYSTEM_USER_TOKEN", "language": "ar" } }
+
+### 98. INT-03: connect SMS Misr for the fallback (environment 2 = test, 1 = live)
+PUT {{host}}/api/integrations/Sms
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "provider": "SMS Misr", "credentials": { "username": "USER", "password": "PASSWORD", "sender": "SENDER_TOKEN", "environment": "2" } }
+
+### 99. Meta checks the webhook address (it sends this itself; shown here to test the verify token)
+GET {{host}}/api/webhooks/meta/whatsapp?hub.mode=subscribe&hub.verify_token=YOUR_VERIFY_TOKEN&hub.challenge=12345

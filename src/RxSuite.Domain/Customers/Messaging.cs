@@ -89,7 +89,11 @@ public sealed class RefillReminder : TenantEntity<long>
 
 public enum MessageChannel : byte { WhatsApp = 1, Sms = 2 }
 public enum MessagePurpose : byte { RefillReminder = 1, Campaign = 2, OrderUpdate = 3, Report = 4, Alert = 5 }  // 4 a scheduled report, 5 an alert to staff (INT-01)
-public enum MessageStatus : byte { Queued = 1, Sent = 2, Failed = 3, Cancelled = 4 }
+/// <summary>Delivered and Read come from the provider's status callbacks after the message was sent (BR-INT-1).</summary>
+public enum MessageStatus : byte { Queued = 1, Sent = 2, Failed = 3, Cancelled = 4, Delivered = 5, Read = 6 }
+
+/// <summary>What the provider reported about a message after accepting it.</summary>
+public enum ProviderStatus : byte { Sent = 1, Delivered = 2, Read = 3, Failed = 4 }
 
 /// <summary>
 /// AGGREGATE ROOT. One WhatsApp or SMS message waiting in the queue or sent: to a customer, or to a
@@ -111,35 +115,58 @@ public sealed class OutboundMessage : TenantEntity<long>
     public string? ProviderMessageId { get; private set; }
     public DateTime CreatedAtUtc { get; private set; }
     public DateTime? SentAtUtc { get; private set; }
+    public DateTime? DeliveredAtUtc { get; private set; }
+    public DateTime? ReadAtUtc { get; private set; }
+
+    /// <summary>A queued message is not picked up before this time (no provider yet for its pharmacy, or a retry wait).</summary>
+    public DateTime? NextAttemptAtUtc { get; private set; }
+
+    /// <summary>INT-02: the values of the WhatsApp template's variables, in order, as JSON (the column as stored).</summary>
+    public string? TemplateParametersJson { get; private set; }
 
     private OutboundMessage() { }
 
+    /// <summary>INT-02: the values of the WhatsApp template's numbered variables, in order.</summary>
+    public IReadOnlyList<string> TemplateParameters =>
+        TemplateParametersJson is null ? [] : System.Text.Json.JsonSerializer.Deserialize<List<string>>(TemplateParametersJson) ?? [];
+
+    /// <param name="templateParameters">The values of the WhatsApp template's variables; the body is the same message as plain text (SMS).</param>
     public static OutboundMessage Queue(int tenantId, int patientId, MessageChannel channel, string mobile, string body,
-        MessagePurpose purpose, long referenceId, DateTime nowUtc)
+        MessagePurpose purpose, long referenceId, DateTime nowUtc, IReadOnlyList<string>? templateParameters = null)
     {
         if (string.IsNullOrWhiteSpace(mobile)) throw new DomainException("The customer has no mobile number.");
         if (string.IsNullOrWhiteSpace(body)) throw new DomainException("The message is empty.");
         if (body.Length > 1000) throw new DomainException("A message can have at most 1,000 characters.");
 
-        return new OutboundMessage
+        var message = new OutboundMessage
         {
             TenantId = tenantId, PatientId = patientId, Channel = channel, Mobile = mobile, Body = body.Trim(),
             Purpose = purpose, ReferenceId = referenceId, Status = MessageStatus.Queued, CreatedAtUtc = nowUtc
         };
+        if (templateParameters is { Count: > 0 })
+        {
+            var expected = Integrations.WhatsAppTemplates.VariablesOf(message.Template);
+            if (templateParameters.Count != expected)
+                throw new DomainException($"Template {message.Template} has {expected} variable(s), not {templateParameters.Count}.");
+            message.TemplateParametersJson = System.Text.Json.JsonSerializer.Serialize(templateParameters.Select(p => p ?? string.Empty));
+        }
+        return message;
     }
 
     /// <summary>REP-08: a report for the owner or a manager. Staff asked for the time, so quiet hours do not apply.</summary>
-    public static OutboundMessage QueueToStaff(int tenantId, MessageChannel channel, string mobile, string body, long referenceId, DateTime nowUtc)
+    public static OutboundMessage QueueToStaff(int tenantId, MessageChannel channel, string mobile, string body, long referenceId, DateTime nowUtc,
+        IReadOnlyList<string>? templateParameters = null)
     {
-        var message = Queue(tenantId, 0, channel, mobile, body, MessagePurpose.Report, referenceId, nowUtc);
+        var message = Queue(tenantId, 0, channel, mobile, body, MessagePurpose.Report, referenceId, nowUtc, templateParameters);
         message.PatientId = null;
         return message;
     }
 
     /// <summary>INT-01: an alert for a member of staff who chose to get it by WhatsApp or SMS.</summary>
-    public static OutboundMessage QueueAlert(int tenantId, MessageChannel channel, string mobile, string body, long notificationId, DateTime nowUtc)
+    public static OutboundMessage QueueAlert(int tenantId, MessageChannel channel, string mobile, string body, long notificationId, DateTime nowUtc,
+        IReadOnlyList<string>? templateParameters = null)
     {
-        var message = Queue(tenantId, 0, channel, mobile, body, MessagePurpose.Alert, notificationId, nowUtc);
+        var message = Queue(tenantId, 0, channel, mobile, body, MessagePurpose.Alert, notificationId, nowUtc, templateParameters);
         message.PatientId = null;
         return message;
     }
@@ -159,6 +186,7 @@ public sealed class OutboundMessage : TenantEntity<long>
         if (Channel != MessageChannel.WhatsApp || Status != MessageStatus.Queued) return false;
         Channel = MessageChannel.Sms;
         Attempts = 0;
+        NextAttemptAtUtc = null;
         LastError = $"WhatsApp failed ({(error.Length > 200 ? error[..200] : error)}); sent by SMS";
         return true;
     }
@@ -169,7 +197,58 @@ public sealed class OutboundMessage : TenantEntity<long>
         Status = MessageStatus.Sent;
         ProviderMessageId = providerMessageId;
         SentAtUtc = nowUtc;
-        LastError = null;
+        NextAttemptAtUtc = null;
+        // Keep the note of an SMS fallback (INT-03) so the log says why this went by SMS.
+        if (LastError is null || !LastError.StartsWith("WhatsApp failed", StringComparison.Ordinal)) LastError = null;
+    }
+
+    /// <summary>
+    /// The pharmacy has no provider for this channel yet: the message waits, without using up an attempt,
+    /// and the queue moves on to other pharmacies' messages.
+    /// </summary>
+    public void Defer(DateTime untilUtc, string reason)
+    {
+        if (Status != MessageStatus.Queued) return;
+        NextAttemptAtUtc = untilUtc;
+        LastError = reason.Length <= 300 ? reason : reason[..300];
+    }
+
+    /// <summary>
+    /// BR-INT-1: the provider's later report on a message it accepted. Reports can arrive out of order, so a
+    /// message never steps back (a late "delivered" does not undo "read"). A WhatsApp message that fails after
+    /// it was accepted (the number has no WhatsApp, the user blocked templates) goes again by SMS (INT-03).
+    /// Returns true when the message changed.
+    /// </summary>
+    public bool ApplyProviderStatus(ProviderStatus status, DateTime atUtc, string? error = null)
+    {
+        if (Status is MessageStatus.Queued or MessageStatus.Cancelled or MessageStatus.Failed) return false;
+        switch (status)
+        {
+            case ProviderStatus.Delivered when Status == MessageStatus.Sent:
+                Status = MessageStatus.Delivered;
+                DeliveredAtUtc = atUtc;
+                return true;
+            case ProviderStatus.Read when Status is MessageStatus.Sent or MessageStatus.Delivered:
+                Status = MessageStatus.Read;
+                DeliveredAtUtc ??= atUtc;
+                ReadAtUtc = atUtc;
+                return true;
+            case ProviderStatus.Failed when Status != MessageStatus.Read:
+                var reason = string.IsNullOrWhiteSpace(error) ? "The provider could not deliver the message." : error;
+                if (Channel == MessageChannel.WhatsApp)
+                {
+                    Status = MessageStatus.Queued;
+                    ProviderMessageId = null;
+                    SentAtUtc = null;
+                    DeliveredAtUtc = null;
+                    return FallBackToSms(reason);
+                }
+                Status = MessageStatus.Failed;
+                LastError = reason.Length <= 300 ? reason : reason[..300];
+                return true;
+            default:
+                return false;
+        }
     }
 
     /// <summary>A failed attempt stays queued for a retry until the attempts run out.</summary>
@@ -258,8 +337,12 @@ public sealed class Campaign : TenantEntity<int>
         var matched = audience.ToList();
         var messages = matched
             .Where(m => m.HasMarketingConsent && !string.IsNullOrWhiteSpace(m.Mobile))
-            .Select(m => OutboundMessage.Queue(TenantId, m.PatientId, Channel, m.Mobile!,
-                MessageTemplate.Fill(Body, new Dictionary<string, string> { ["name"] = m.FullName }), MessagePurpose.Campaign, Id, nowUtc))
+            .Select(m =>
+            {
+                var text = MessageTemplate.Fill(Body, new Dictionary<string, string> { ["name"] = m.FullName });
+                return OutboundMessage.Queue(TenantId, m.PatientId, Channel, m.Mobile!, text, MessagePurpose.Campaign, Id, nowUtc,
+                    [FirstName(m.FullName), text]);   // INT-02: "Hello {{1}}, {{2}} ..."
+            })
             .ToList();
 
         MatchedCount = matched.Count;
@@ -268,6 +351,8 @@ public sealed class Campaign : TenantEntity<int>
         SentAtUtc = nowUtc;
         return messages;
     }
+
+    private static string FirstName(string fullName) => fullName.Trim().Split(' ', 2)[0];
 }
 
 #endregion

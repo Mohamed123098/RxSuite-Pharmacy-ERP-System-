@@ -78,9 +78,14 @@ jobs:
         env:
           ASPNETCORE_URLS: http://localhost:5080
           ASPNETCORE_ENVIRONMENT: Development
+          Messaging__WhatsApp__AppSecret: ci-meta-app-secret   # test values: this API only ever talks to the smoke test
+          Messaging__WhatsApp__VerifyToken: ci-verify-token
           ConnectionStrings__Default: "Server=localhost,1433;Database=RxSuite;User Id=sa;Password=${{ env.SA_PASSWORD }};TrustServerCertificate=True;"
       - name: Smoke test
         run: HOST=http://localhost:5080 bash scripts/ci/smoke.sh
+        env:
+          META_APP_SECRET: ci-meta-app-secret
+          META_VERIFY_TOKEN: ci-verify-token
       - name: Background jobs ran without errors
         if: always()
         run: |

@@ -530,11 +530,12 @@ clock.UtcNow = new DateTime(clock.Today.AddDays(25).Year, clock.Today.AddDays(25
 Check("due reminders become messages", (await Send(new QueueDueRefillRemindersCommand())).Value, 1);
 Check("no consent: skipped with the reason", db.Reminders.Single(r => r.PatientId == sara).Note, "No consent to refill reminders.");
 Check("the message names the medicine and the reorder link", (db.Messages.Single().Body.Contains("Vitamin C"), db.Messages.Single().Body.Contains("/reorder/")), (true, true));
-Check("no provider yet: the message waits", ((await Send(new SendQueuedMessagesCommand())).Value, db.Messages.Single().Status), (0, MessageStatus.Queued));
+Check("no provider yet: the message waits 30 minutes, no attempt used", ((await Send(new SendQueuedMessagesCommand())).Value, db.Messages.Single().Status,
+    db.Messages.Single().NextAttemptAtUtc, db.Messages.Single().Attempts), (0, MessageStatus.Queued, (DateTime?)clock.UtcNow.AddMinutes(30), 0));
 db.MessageOutcome = MessageOutcome.Sent;
 clock.UtcNow = clock.UtcNow.AddHours(13);
 Check("no messages after 9 pm Cairo", (await Send(new SendQueuedMessagesCommand())).Value, 0);
-clock.UtcNow = clock.UtcNow.AddHours(-13);
+clock.UtcNow = clock.UtcNow.AddHours(-13).AddMinutes(31);
 Check("sent within hours", ((await Send(new SendQueuedMessagesCommand())).Value, db.Messages.Single().Status), (1, MessageStatus.Sent));
 clock.UtcNow = keepClock;
 // CRM-07 campaigns, BR-CRM-1
@@ -1064,11 +1065,11 @@ Check("BR-INT-1 the log shows every channel, with the message's own status", log
 await Send(new MarkNotificationsReadCommand());
 Check("mark all read", (await Send(new GetMyNotificationsQuery())).Value.Unread, 0);
 // INT-11 credentials are stored encrypted and never shown
-await Send(new ConfigureIntegrationCommand(IntegrationType.Sms, "Victory Link", new Dictionary<string, string> { ["username"] = "rx", ["password"] = "S3cret!" }));
+await Send(new ConfigureIntegrationCommand(IntegrationType.Sms, "SMS Misr", new Dictionary<string, string> { ["username"] = "rx", ["password"] = "S3cret!", ["sender"] = "TOKEN1" }));
 var health = (await Send(new GetIntegrationHealthQuery())).Value;
 var smsRow = db.IntegrationRows.Single(i => i.TenantId == owner.TenantId && i.Type == IntegrationType.Sms);
 Check("INT-11 credentials kept encrypted; the screen shows the field names only", (smsRow.ProtectedCredentials!.Contains("S3cret"), string.Join(",", health.Integrations.Single(i => i.Type == IntegrationType.Sms).CredentialKeys), health.Integrations.Count),
-    (false, "password,username", 9));
+    (false, "password,sender,username", 9));
 Check("INT-11 the health screen lists the retry queues", health.Queues.Select(q => q.Queue).Contains("Webhooks"), true);
 // INT-09 webhooks
 Check("a webhook must be https", await Throws(new CreateWebhookCommand("http://hooks.example.com/rx", new[] { "sale.created" })), "DomainException: A webhook address must be an https:// URL.");
@@ -1111,6 +1112,179 @@ me.IsAuthenticated = false;
 Check("and gets no new token", (await Send(new IssueApiTokenCommand(apiClient.ClientId, apiClient.ClientSecret))).Error.Code, "invalid_client");
 me.Become(owner);
 clock.UtcNow = inSaved;
+
+// ---- WhatsApp Cloud API and SMS Misr adapters (INT-02, INT-03, BR-INT-1, ONL-03)
+me.Become(owner);
+// INT-02: the templates as registered with Meta, and the values each kind of message carries
+Check("every template: {{1}}..{{n}} match its variables, and no variable starts or ends the body (Meta's rule)",
+    WhatsAppTemplates.All.All(t => new[] { t.Arabic, t.English }.All(text =>
+        Enumerable.Range(1, t.Variables.Count).All(i => text.Contains("{{" + i + "}}")) && !text.Contains("{{" + (t.Variables.Count + 1) + "}}")
+        && (t.Category == "AUTHENTICATION" || (!text.TrimStart().StartsWith("{{") && !text.TrimEnd().EndsWith("}}"))))), true);
+var refillMsg = db.Messages.First(m => m.Purpose == MessagePurpose.RefillReminder);
+Check("refill reminder: name, medicine, date and reorder link, in the template's order", (refillMsg.TemplateParameters.Count, refillMsg.TemplateParameters[1], refillMsg.TemplateParameters[3].Contains("/reorder/")),
+    (4, "Vitamin C 1g", true));
+var orderMsg = db.Messages.First(m => m.Purpose == MessagePurpose.OrderUpdate);
+Check("order update: number, what happened, link", (orderMsg.TemplateParameters.Count, orderMsg.TemplateParameters[0] == orderMsg.ReferenceId.ToString(), orderMsg.TemplateParameters[2].Contains("/track/") || orderMsg.TemplateParameters[2].StartsWith("http")),
+    (3, true, true));
+var campaignMsg = db.Messages.First(m => m.Purpose == MessagePurpose.Campaign && m.TemplateParameters.Count > 0);
+Check("campaign: first name and the offer", (campaignMsg.TemplateParameters.Count, campaignMsg.TemplateParameters[0]), (2, "Ali"));
+Check("report and alert: two values each", (db.Messages.First(m => m.Purpose == MessagePurpose.Report).TemplateParameters.Count,
+    db.Messages.First(m => m.Purpose == MessagePurpose.Alert && m.TemplateParameters.Count > 0).TemplateParameters.Count), (2, 2));
+Check("a template's values must match its variables", Throws2(() => OutboundMessage.QueueAlert(1, MessageChannel.WhatsApp, "01001234567", "x", 1, clock.UtcNow, ["only one"])),
+    "Template rx_staff_alert has 2 variable(s), not 1.");
+// BR-INT-1 / INT-03: Meta's status reports
+OutboundMessage SentWhatsApp(string wamid)
+{
+    var m = OutboundMessage.QueueAlert(owner.TenantId, MessageChannel.WhatsApp, "01001234567", "Low stock", 0, clock.UtcNow, ["Low stock", "3 items"]);
+    m.AssignId(9000 + db.Messages.Count); db.Messages.Add(m); m.MarkSent(wamid, clock.UtcNow); return m;
+}
+var waA = SentWhatsApp("wamid.A"); var waB = SentWhatsApp("wamid.B");
+me.IsAuthenticated = false;
+var applied = (await Send(new ApplyWhatsAppStatusesCommand([
+    new ProviderStatusReport("wamid.A", ProviderStatus.Read, clock.UtcNow.AddMinutes(2)),
+    new ProviderStatusReport("wamid.A", ProviderStatus.Delivered, clock.UtcNow.AddMinutes(1)),
+    new ProviderStatusReport("wamid.B", ProviderStatus.Failed, clock.UtcNow.AddMinutes(1), "131026: Message undeliverable"),
+    new ProviderStatusReport("wamid.unknown", ProviderStatus.Delivered, clock.UtcNow)]))).Value;
+Check("BR-INT-1 delivered then read are recorded, in time order; unknown ids ignored", (applied, waA.Status, waA.DeliveredAtUtc, waA.ReadAtUtc),
+    (3, MessageStatus.Read, (DateTime?)clock.UtcNow.AddMinutes(1), (DateTime?)clock.UtcNow.AddMinutes(2)));
+Check("a late 'delivered' never steps a read message back", waA.ApplyProviderStatus(ProviderStatus.Delivered, clock.UtcNow.AddMinutes(5)), false);
+Check("INT-03 WhatsApp could not deliver after accepting: queued again as SMS, with the reason", (waB.Channel, waB.Status, waB.ProviderMessageId, waB.LastError),
+    (MessageChannel.Sms, MessageStatus.Queued, (string?)null, "WhatsApp failed (131026: Message undeliverable); sent by SMS"));
+// The queue: a pharmacy with no provider does not hold up the others
+db.Messages.RemoveAll(m => m.Status == MessageStatus.Queued);
+db.MessageOutcome = MessageOutcome.Sent; db.SentLog.Clear();
+db.NoProviderTenants.Add(77); db.SmsOnlyTenants.Add(78);
+var stuck = OutboundMessage.QueueAlert(77, MessageChannel.WhatsApp, "01001234567", "a", 0, clock.UtcNow, ["a", "b"]); stuck.AssignId(9901);
+var smsOnly = OutboundMessage.QueueAlert(78, MessageChannel.WhatsApp, "01001234567", "plain text", 0, clock.UtcNow, ["a", "b"]); smsOnly.AssignId(9902);
+var mine = OutboundMessage.QueueAlert(owner.TenantId, MessageChannel.WhatsApp, "01001234567", "c", 0, clock.UtcNow, ["c", "d"]); mine.AssignId(9903);
+db.Messages.AddRange([stuck, smsOnly, mine]);
+await Send(new SendQueuedMessagesCommand());
+Check("no provider at all: that pharmacy's message waits 30 minutes; the next pharmacy's goes on WhatsApp with its values",
+    (stuck.Status, stuck.NextAttemptAtUtc, mine.Status, db.SentLog.Single(x => x.Body == "c").Values.Count), (MessageStatus.Queued, (DateTime?)clock.UtcNow.AddMinutes(30), MessageStatus.Sent, 2));
+Check("INT-03 no WhatsApp but SMS connected: it goes by SMS", (smsOnly.Channel, smsOnly.LastError), (MessageChannel.Sms, "WhatsApp failed (WhatsApp is not connected); sent by SMS"));
+await Send(new SendQueuedMessagesCommand());
+Check("...on the next run, as plain text, and the note stays", (smsOnly.Status, db.SentLog.Any(x => x.Channel == MessageChannel.Sms && x.Body == "plain text"), smsOnly.LastError!.StartsWith("WhatsApp failed")),
+    (MessageStatus.Sent, true, true));
+db.MessageOutcome = MessageOutcome.NotConfigured; db.NoProviderTenants.Clear(); db.SmsOnlyTenants.Clear(); stuck.Cancel();
+// INT-11: connecting WhatsApp
+me.Become(owner);
+Check("WhatsApp needs its phone number id and token", (await Send(new ConfigureIntegrationCommand(IntegrationType.WhatsApp, "Meta Cloud API",
+    new Dictionary<string, string> { ["phoneNumberId"] = "1055" }))).Error.Message, "Meta Cloud API needs: accessToken.");
+Check("only providers with an adapter", (await Send(new ConfigureIntegrationCommand(IntegrationType.Sms, "Victory Link",
+    new Dictionary<string, string> { ["username"] = "a" }))).Error.Code, "Integration.Provider");
+Check("unknown credential fields are refused", (await Send(new ConfigureIntegrationCommand(IntegrationType.WhatsApp, "meta cloud api",
+    new Dictionary<string, string> { ["phoneNumberId"] = "1055", ["accessToken"] = "EAA", ["apiKey"] = "x" }))).Error.Message, "Unknown field(s) for Meta Cloud API: apiKey.");
+var otherPharmacy = Integration.Track(500, IntegrationType.WhatsApp, clock.UtcNow);
+otherPharmacy.Configure("Meta Cloud API", "enc:", ["accessToken", "phoneNumberId"], true, clock.UtcNow, "2000"); db.IntegrationRows.Add(otherPharmacy);
+Check("one pharmacy per WhatsApp number", (await Send(new ConfigureIntegrationCommand(IntegrationType.WhatsApp, "Meta Cloud API",
+    new Dictionary<string, string> { ["phoneNumberId"] = "2000", ["accessToken"] = "EAA" }))).Error.Code, "Integration.External");
+await Send(new ConfigureIntegrationCommand(IntegrationType.WhatsApp, "meta cloud api", new Dictionary<string, string> { ["phoneNumberId"] = "1055", ["accessToken"] = "EAAtoken", ["language"] = "en" }));
+var waRow = db.IntegrationRows.Single(i => i.TenantId == owner.TenantId && i.Type == IntegrationType.WhatsApp);
+Check("connected: the number id routes Meta's webhooks; the provider name is the catalogue's", (waRow.ExternalId, waRow.Provider, waRow.ProtectedCredentials!.Contains("EAAtoken")),
+    ("1055", "Meta Cloud API", false));
+// ONL-03: a customer's message reaches its pharmacy
+me.IsAuthenticated = false;
+db.WhatsAppMedia["media-1"] = new RxSuite.Application.Features.Online.UploadedImage("image/jpeg", [1, 2, 3]);
+var incoming = (await Send(new PrepareIncomingWhatsAppQuery("1055", "media-1"))).Value;
+Check("ONL-03 the number written to names the pharmacy; the photo is fetched with its access", (incoming.TenantId, incoming.Image!.ContentType), (owner.TenantId, "image/jpeg"));
+Check("a number no pharmacy connected is ignored", (await Send(new PrepareIncomingWhatsAppQuery("9999", null))).Error.Code, "WhatsApp.Number");
+me.Become(owner);
+
+// The adapters themselves, against a fake Meta and a fake SMS Misr
+var msgOptions = new RxSuite.Infrastructure.Messaging.MessagingOptions();
+var phone = RxSuite.Infrastructure.Messaging.PhoneNumbers.ToInternational;
+Check("numbers in international form (Arabic digits too)", (phone("01001234567"), phone("+20 100 123 4567"), phone("00201001234567"), phone("٠١٠٠١٢٣٤٥٦٧")), ("201001234567", "201001234567", "201001234567", "201001234567"));
+var cleaned = RxSuite.Infrastructure.Messaging.WhatsAppCloudClient.Clean(["line one\nline two", "a     b", "", new string('x', 2000)]);
+Check("template values: no line breaks or long space runs (Meta refuses them), never empty, under the length limit",
+    (cleaned[0], cleaned[1], cleaned[2], cleaned.Sum(v => v.Length) <= 900, cleaned[3].EndsWith("…")), ("line one - line two", "a b", "-", true, true));
+var metaHttp = new FakeHttp();
+var waClient = new RxSuite.Infrastructure.Messaging.WhatsAppCloudClient(new HttpClient(metaHttp), msgOptions);
+var waAccount = new RxSuite.Infrastructure.Messaging.WhatsAppAccount("1055", "EAAtoken", "ar", false);
+metaHttp.Answer(System.Net.HttpStatusCode.OK, """{"messaging_product":"whatsapp","contacts":[{"input":"201001234567","wa_id":"201001234567"}],"messages":[{"id":"wamid.HBgM","message_status":"accepted"}]}""");
+var waSent = await waClient.SendTemplateAsync(waAccount, "01001234567", WhatsAppTemplates.StaffAlert, ["Low stock", "Main: 3 items\nreorder"], ct);
+var waCall = metaHttp.Calls.Single();
+using (var sentJson = System.Text.Json.JsonDocument.Parse(waCall.Body))
+{
+    var t = sentJson.RootElement.GetProperty("template");
+    Check("INT-02 one POST to /v26.0/{phone number id}/messages with the pharmacy's token: the template, its language, its values",
+        (waCall.Uri.ToString(), waCall.Authorization, sentJson.RootElement.GetProperty("to").GetString(), t.GetProperty("name").GetString(), t.GetProperty("language").GetProperty("code").GetString(),
+         t.GetProperty("components")[0].GetProperty("parameters")[1].GetProperty("text").GetString()),
+        ("https://graph.facebook.com/v26.0/1055/messages", "Bearer EAAtoken", "201001234567", "rx_staff_alert", "ar", "Main: 3 items - reorder"));
+}
+Check("accepted: WhatsApp's message id is kept for its status reports", (waSent.Outcome, waSent.ProviderMessageId), (MessageOutcome.Sent, "wamid.HBgM"));
+metaHttp.Answer(System.Net.HttpStatusCode.BadRequest, """{"error":{"message":"(#132000) Number of parameters does not match the expected number of params","type":"OAuthException","code":132000,"error_data":{"messaging_product":"whatsapp","details":"body: number of localizable_params (1) does not match the expected number of params (2)"}}}""");
+var waRefused = await waClient.SendTemplateAsync(waAccount, "01001234567", WhatsAppTemplates.StaffAlert, ["x", "y"], ct);
+Check("refused: Meta's code and reason reach the log (and the SMS fallback starts)", (waRefused.Outcome, waRefused.Error!.StartsWith("WhatsApp 132000: (#132000) Number of parameters")), (MessageOutcome.Failed, true));
+// ONL-03: fetching the customer's photo
+metaHttp.Calls.Clear();
+metaHttp.Answer(System.Net.HttpStatusCode.OK, """{"url":"https://lookaside.fbsbx.com/whatsapp_business/attachments/?mid=1","mime_type":"image/jpeg","file_size":3,"id":"m1"}""")
+        .Answer(System.Net.HttpStatusCode.OK, "abc", "image/jpeg");
+var photo = await waClient.DownloadMediaAsync(waAccount, "m1", 5_000_000, ct);
+Check("the photo: media id -> Meta's short-lived URL -> the bytes, both with the token", (photo?.ContentType, photo?.Content.Length, metaHttp.Calls[1].Uri.Host, metaHttp.Calls.All(c => c.Authorization == "Bearer EAAtoken")),
+    ("image/jpeg", (int?)3, "lookaside.fbsbx.com", true));
+metaHttp.Answer(System.Net.HttpStatusCode.OK, """{"url":"https://evil.example.com/x","mime_type":"image/jpeg","file_size":3}""");
+Check("the token is never sent to a host that is not Meta's", (await waClient.DownloadMediaAsync(waAccount, "m2", 5_000_000, ct)) is null && metaHttp.Calls.Count == 3, true);
+metaHttp.Answer(System.Net.HttpStatusCode.OK, """{"url":"https://lookaside.fbsbx.com/a","mime_type":"audio/ogg","file_size":3}""");
+Check("only images (a voice note is left on WhatsApp)", await waClient.DownloadMediaAsync(waAccount, "m3", 5_000_000, ct) is null, true);
+metaHttp.Answer(System.Net.HttpStatusCode.OK, """{"url":"https://lookaside.fbsbx.com/a","mime_type":"image/png","file_size":9000000}""");
+Check("not over the image size limit", await waClient.DownloadMediaAsync(waAccount, "m4", 5_000_000, ct) is null, true);
+// INT-03: SMS Misr
+var smsHttp = new FakeHttp();
+var smsClient = new RxSuite.Infrastructure.Messaging.SmsMisrClient(new HttpClient(smsHttp), msgOptions);
+var smsAccount = new RxSuite.Infrastructure.Messaging.SmsAccount("rxuser", "pw", "SENDERTOKEN", "2", false);
+smsHttp.Answer(System.Net.HttpStatusCode.OK, """{"code":"1901","SMSID":"7781","Cost":"1"}""");
+var smsSent = await smsClient.SendAsync(smsAccount, "01001234567", "طلبك جاهز", ct);
+var smsForm = System.Web.HttpUtility.ParseQueryString(smsHttp.Calls.Single().Body);
+Check("INT-03 SMS Misr: one form POST with the account, the number, Arabic as Arabic; code 1901 is accepted",
+    (smsHttp.Calls[0].Uri.ToString(), smsHttp.Calls[0].ContentType, smsForm["username"], smsForm["sender"], smsForm["mobile"], smsForm["language"], smsForm["environment"], smsForm["message"], smsSent.Outcome, smsSent.ProviderMessageId),
+    ("https://smsmisr.com/api/SMS/", "application/x-www-form-urlencoded", "rxuser", "SENDERTOKEN", "201001234567", "2", "2", "طلبك جاهز", MessageOutcome.Sent, "7781"));
+smsHttp.Answer(System.Net.HttpStatusCode.OK, """{"code":"1903"}""");
+var smsRefused = await smsClient.SendAsync(smsAccount, "01001234567", "Your order is ready", ct);
+Check("any other code is a failure, named; English goes as English", (smsRefused.Outcome, smsRefused.Error, System.Web.HttpUtility.ParseQueryString(smsHttp.Calls[1].Body)["language"]),
+    (MessageOutcome.Failed, "SMS Misr code 1903", "1"));
+// Which account a pharmacy sends from
+var sharedOptions = new RxSuite.Infrastructure.Messaging.MessagingOptions { WhatsApp = new() { SharedPhoneNumberId = "SHARED", SharedAccessToken = "EAAshared" } };
+var routeHttp = new FakeHttp();
+var accounts = new RxSuite.Infrastructure.Messaging.MessagingAccounts(db, db, sharedOptions);
+var routed = new RxSuite.Infrastructure.Messaging.ProviderMessageGateway(accounts,
+    new RxSuite.Infrastructure.Messaging.WhatsAppCloudClient(new HttpClient(routeHttp), sharedOptions), new RxSuite.Infrastructure.Messaging.SmsMisrClient(new HttpClient(routeHttp), sharedOptions));
+routeHttp.Answer(System.Net.HttpStatusCode.OK, """{"messages":[{"id":"wamid.own"}]}""").Answer(System.Net.HttpStatusCode.OK, """{"messages":[{"id":"wamid.shared"}]}""");
+await routed.SendAsync(OutboundMessage.QueueAlert(owner.TenantId, MessageChannel.WhatsApp, "01001234567", "t", 0, clock.UtcNow, ["t", "u"]), ct);
+await routed.SendAsync(OutboundMessage.QueueAlert(321, MessageChannel.WhatsApp, "01001234567", "t", 0, clock.UtcNow, ["t", "u"]), ct);
+Check("a pharmacy's own number and token (decrypted only here), its language; one without its own uses RxSuite's shared number",
+    (routeHttp.Calls[0].Uri.AbsolutePath, routeHttp.Calls[0].Authorization, routeHttp.Calls[0].Body.Contains("\"code\":\"en\""), routeHttp.Calls[1].Uri.AbsolutePath, routeHttp.Calls[1].Authorization),
+    ("/v26.0/1055/messages", "Bearer EAAtoken", true, "/v26.0/SHARED/messages", "Bearer EAAshared"));
+Check("no SMS account and no shared one: not configured", (await routed.SendAsync(OutboundMessage.QueueAlert(321, MessageChannel.Sms, "01001234567", "t", 0, clock.UtcNow), ct)).Outcome, MessageOutcome.NotConfigured);
+await Send(new ConfigureIntegrationCommand(IntegrationType.WhatsApp, "Meta Cloud API", new Dictionary<string, string>(), Enabled: false));
+var afterOff = new RxSuite.Infrastructure.Messaging.ProviderMessageGateway(new RxSuite.Infrastructure.Messaging.MessagingAccounts(db, db, sharedOptions),
+    new RxSuite.Infrastructure.Messaging.WhatsAppCloudClient(new HttpClient(routeHttp), sharedOptions), new RxSuite.Infrastructure.Messaging.SmsMisrClient(new HttpClient(routeHttp), sharedOptions));
+Check("a pharmacy that switched WhatsApp off sends none (not even on the shared number)", await afterOff.IsConfiguredAsync(owner.TenantId, MessageChannel.WhatsApp, ct), false);
+// Meta's webhook: signature and reading
+var hookBody = System.Text.Encoding.UTF8.GetBytes("""
+{"object":"whatsapp_business_account","entry":[{"id":"WABA","changes":[{"field":"messages","value":{"messaging_product":"whatsapp",
+ "metadata":{"display_phone_number":"201000000000","phone_number_id":"1055"},
+ "contacts":[{"profile":{"name":"Mona"},"wa_id":"201011111111"}],
+ "messages":[{"from":"201011111111","id":"wamid.in1","timestamp":"1765100000","type":"text","text":{"body":"عايزة بنادول"}},
+             {"from":"201011111111","id":"wamid.in2","timestamp":"1765100001","type":"image","image":{"id":"MEDIA9","mime_type":"image/jpeg","caption":"الروشتة"}},
+             {"from":"201011111111","id":"wamid.in3","timestamp":"1765100002","type":"audio","audio":{"id":"A1"}}],
+ "statuses":[{"id":"wamid.A","status":"delivered","timestamp":"1765100100","recipient_id":"201001234567"},
+             {"id":"wamid.B","status":"failed","timestamp":"1765100101","recipient_id":"201001234567","errors":[{"code":131026,"title":"Message undeliverable","message":"Message undeliverable","error_data":{"details":"Receiver is incapable of receiving this message"}}]},
+             {"id":"wamid.C","status":"played","timestamp":"1765100102"}]}}]}]}
+""");
+var appSecret = "app-secret-1";
+var goodSig = RxSuite.Infrastructure.Messaging.MetaWebhook.Sign(hookBody, appSecret);
+Check("Meta's signature: HMAC-SHA256 of the exact bytes with the app secret; a wrong secret, a changed byte or no header fails",
+    (RxSuite.Infrastructure.Messaging.MetaWebhook.IsSignatureValid(hookBody, goodSig, appSecret), RxSuite.Infrastructure.Messaging.MetaWebhook.IsSignatureValid(hookBody, goodSig, "other"),
+     RxSuite.Infrastructure.Messaging.MetaWebhook.IsSignatureValid(hookBody.Append((byte)' ').ToArray(), goodSig, appSecret), RxSuite.Infrastructure.Messaging.MetaWebhook.IsSignatureValid(hookBody, null, appSecret),
+     RxSuite.Infrastructure.Messaging.MetaWebhook.IsSignatureValid(hookBody, goodSig, "")),
+    (true, false, false, false, false));
+var parsed = RxSuite.Infrastructure.Messaging.MetaWebhook.Parse(hookBody);
+Check("statuses read (an unknown kind skipped), with Meta's reason for a failure",
+    (parsed.Statuses.Count, parsed.Statuses[0].Status, parsed.Statuses[0].AtUtc, parsed.Statuses[1].Error),
+    (2, ProviderStatus.Delivered, DateTimeOffset.FromUnixTimeSeconds(1765100100).UtcDateTime, "131026: Message undeliverable (Receiver is incapable of receiving this message)"));
+Check("customers' messages: text, a photo with its caption, and a voice note flagged for the pharmacist; the sender's WhatsApp name",
+    (parsed.Messages.Count, parsed.Messages[0].Text, parsed.Messages[1].MediaId, parsed.Messages[1].Text, parsed.Messages[2].Text!.StartsWith("[audio message"), parsed.Messages[0].Name, parsed.Messages[0].PhoneNumberId),
+    (3, "عايزة بنادول", "MEDIA9", "الروشتة", true, "Mona", "1055"));
 
 // ---- ETA lifecycle (Figure 15)
 me.Become(owner);

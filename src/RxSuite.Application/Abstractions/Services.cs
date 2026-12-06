@@ -126,11 +126,27 @@ public enum MessageOutcome { Sent, Failed, NotConfigured }
 
 public sealed record MessageSendResult(MessageOutcome Outcome, string? ProviderMessageId = null, string? Error = null);
 
-/// <summary>PORT to a WhatsApp Business or SMS provider. One adapter per provider.</summary>
+/// <summary>
+/// PORT to the WhatsApp and SMS providers. Each pharmacy connects its own accounts (INT-11); the adapter
+/// finds the pharmacy's provider for the message's channel, or answers NotConfigured.
+/// </summary>
 public interface IMessageGateway
 {
-    /// <param name="template">INT-02: the approved WhatsApp template (ignored by SMS); the body is its rendered text.</param>
-    Task<MessageSendResult> SendAsync(RxSuite.Domain.Customers.MessageChannel channel, string mobile, string body, string template, CancellationToken ct);
+    /// <summary>
+    /// Sends one message: on WhatsApp as its approved template with the template's values (INT-02), by SMS as
+    /// its plain text. Sent means the provider accepted it; delivery is reported later (BR-INT-1).
+    /// </summary>
+    Task<MessageSendResult> SendAsync(RxSuite.Domain.Customers.OutboundMessage message, CancellationToken ct);
+
+    /// <summary>Whether the pharmacy can send on a channel at all (to decide on an SMS fallback, INT-03).</summary>
+    Task<bool> IsConfiguredAsync(int tenantId, RxSuite.Domain.Customers.MessageChannel channel, CancellationToken ct);
+}
+
+/// <summary>PORT. Fetches a photo a customer sent the pharmacy on WhatsApp (ONL-03), with the pharmacy's own access.</summary>
+public interface IWhatsAppMediaDownloader
+{
+    /// <returns>The image, or null when it cannot be fetched (expired, too large, not an image).</returns>
+    Task<RxSuite.Application.Features.Online.UploadedImage?> DownloadAsync(int tenantId, string mediaId, CancellationToken ct);
 }
 
 /// <summary>PORT. Encrypts the secrets the application must read back later (provider credentials, webhook signing secrets).</summary>

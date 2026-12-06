@@ -206,3 +206,81 @@ public sealed class PublicApiController(IDispatcher dispatcher) : ApiControllerB
 }
 
 #endregion
+
+#region Meta's WhatsApp webhook (INT-02, INT-03, BR-INT-1, ONL-03)
+
+/// <summary>
+/// The address entered in RxSuite's Meta app (one for every pharmacy's number). GET is Meta's check that the
+/// address is ours; POST carries status reports and customers' messages, signed with the app secret.
+/// Meta retries anything but a 200, so a signed batch is always acknowledged, even if one item fails.
+/// </summary>
+[AllowAnonymous]
+[Route("api/webhooks/meta/whatsapp")]
+public sealed class MetaWhatsAppWebhookController(IDispatcher dispatcher, RxSuite.Infrastructure.Messaging.MessagingOptions options,
+    ILogger<MetaWhatsAppWebhookController> logger) : ApiControllerBase(dispatcher)
+{
+    private const int MaxBodyBytes = 1024 * 1024;
+
+    /// <summary>Meta sends hub.mode=subscribe, our verify token and a challenge to echo back.</summary>
+    [HttpGet]
+    public IActionResult Verify([FromQuery(Name = "hub.mode")] string? mode, [FromQuery(Name = "hub.verify_token")] string? token,
+        [FromQuery(Name = "hub.challenge")] string? challenge)
+    {
+        var expected = options.WhatsApp.VerifyToken;
+        var ok = mode == "subscribe" && !string.IsNullOrEmpty(expected) && challenge is not null
+                 && System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(
+                     System.Text.Encoding.UTF8.GetBytes(expected), System.Text.Encoding.UTF8.GetBytes(token ?? string.Empty));
+        return ok ? Content(challenge!, "text/plain") : Forbid();
+    }
+
+    /// <summary>Meta always posts JSON; any other type is refused before its body is read.</summary>
+    [HttpPost]
+    [Consumes("application/json")]
+    [RequestSizeLimit(MaxBodyBytes)]
+    public async Task<IActionResult> Receive(CancellationToken ct)
+    {
+        // The signature covers the exact bytes Meta sent, so read them before anything parses the body.
+        using var buffer = new MemoryStream();
+        await Request.Body.CopyToAsync(buffer, ct);
+        var body = buffer.ToArray();
+        if (!RxSuite.Infrastructure.Messaging.MetaWebhook.IsSignatureValid(body, Request.Headers[RxSuite.Infrastructure.Messaging.MetaWebhook.SignatureHeader],
+                options.WhatsApp.AppSecret))
+            return Unauthorized();
+
+        RxSuite.Infrastructure.Messaging.MetaWebhookBatch batch;
+        try
+        {
+            batch = RxSuite.Infrastructure.Messaging.MetaWebhook.Parse(body);
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return BadRequest();
+        }
+
+        if (batch.Statuses.Count > 0)
+        {
+            var applied = await Dispatcher.SendAsync(new ApplyWhatsAppStatusesCommand(batch.Statuses), ct);
+            if (applied.IsFailure) logger.LogWarning("WhatsApp statuses not applied: {Error}", applied.Error.Message);
+        }
+
+        foreach (var m in batch.Messages)
+        {
+            // Find the pharmacy by the number written to, fetch the photo, then the order flow takes over (ONL-03).
+            var context = await Dispatcher.SendAsync(new PrepareIncomingWhatsAppQuery(m.PhoneNumberId, m.MediaId), ct);
+            if (context.IsFailure)
+            {
+                logger.LogWarning("WhatsApp message to {PhoneNumberId} ignored: {Error}", m.PhoneNumberId, context.Error.Message);
+                continue;
+            }
+            var text = m.MediaId is not null && context.Value.Image is null
+                ? $"{m.Text} [a photo that could not be fetched: ask the customer to send it again]".Trim()
+                : m.Text;
+            var received = await Dispatcher.SendAsync(new RxSuite.Application.Features.Online.ReceiveWhatsAppMessageCommand(
+                context.Value.TenantId, m.From, m.Name, text, context.Value.Image), ct);
+            if (received.IsFailure) logger.LogWarning("WhatsApp message from a customer not recorded: {Error}", received.Error.Message);
+        }
+        return Ok();
+    }
+}
+
+#endregion

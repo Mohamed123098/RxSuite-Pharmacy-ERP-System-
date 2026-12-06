@@ -481,9 +481,16 @@ public interface IMessagingRepository
     Task AddMessagesAsync(IReadOnlyList<OutboundMessage> messages, CancellationToken ct);
 
     /// <summary>The job, every tenant: the oldest queued messages.</summary>
-    /// <param name="staffOnly">Only reports to staff (outside the hours customers may be messaged).</param>
-    Task<IReadOnlyList<OutboundMessage>> GetQueuedMessagesAsync(int max, bool staffOnly, CancellationToken ct);
+    /// <param name="staffOnly">Only messages to staff, reports and alerts (outside the hours customers may be messaged).</param>
+    /// <param name="nowUtc">Messages waiting for a later time are left out.</param>
+    Task<IReadOnlyList<OutboundMessage>> GetQueuedMessagesAsync(int max, bool staffOnly, DateTime nowUtc, CancellationToken ct);
     Task UpdateMessageAsync(OutboundMessage message, CancellationToken ct);
+
+    /// <summary>Every tenant: the message a provider's status callback names by its own id (BR-INT-1).</summary>
+    Task<OutboundMessage?> GetMessageByProviderIdAsync(string providerMessageId, CancellationToken ct);
+
+    /// <summary>Saves a provider's later report (delivered, read, or failed and queued again as SMS).</summary>
+    Task ApplyProviderStatusAsync(OutboundMessage message, CancellationToken ct);
 
     Task<int> AddCampaignAsync(Campaign campaign, CancellationToken ct);
     Task<Campaign?> GetCampaignAsync(int campaignId, CancellationToken ct);
@@ -734,6 +741,9 @@ public interface IIntegrationRepository
     /// <summary>Inserts or updates (one row per tenant and type).</summary>
     Task SaveAsync(Integration integration, CancellationToken ct);
     Task<IReadOnlyList<QueueHealthRow>> GetQueuesAsync(DateTime nowUtc, CancellationToken ct);
+
+    /// <summary>Every tenant: the integration, enabled or not, whose provider account id a callback names (a WhatsApp phone number id).</summary>
+    Task<Integration?> GetByExternalIdAsync(IntegrationType type, string externalId, CancellationToken ct);
 }
 
 /// <summary>REPOSITORY for API clients (INT-09). The token endpoint finds a client by its public id, before any tenant is known.</summary>
