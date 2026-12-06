@@ -6,7 +6,7 @@
   <img alt=".NET 11" src="https://img.shields.io/badge/.NET-11-512BD4?style=for-the-badge&logo=dotnet&logoColor=white">
   <img alt="C#" src="https://img.shields.io/badge/C%23-ASP.NET%20Core-239120?style=for-the-badge&logo=csharp&logoColor=white">
   <img alt="Dapper" src="https://img.shields.io/badge/Dapper-stored%20procedures%20only-0E7C73?style=for-the-badge">
-  <img alt="SQL Server" src="https://img.shields.io/badge/SQL%20Server-47%20tables%20%C2%B7%20102%20procs-CC2927?style=for-the-badge">
+  <img alt="SQL Server" src="https://img.shields.io/badge/SQL%20Server-97%20tables%20%C2%B7%20265%20procs-CC2927?style=for-the-badge">
   <img alt="React" src="https://img.shields.io/badge/React-TypeScript%20%2B%20Vite-61DAFB?style=for-the-badge&logo=react&logoColor=black">
 </p>
 
@@ -15,6 +15,7 @@
   <img alt="Principles" src="https://img.shields.io/badge/principles-SOLID-0B4A46?style=flat-square">
   <img alt="Tenancy" src="https://img.shields.io/badge/tenancy-multi--tenant-F2A33A?style=flat-square">
   <img alt="Spec" src="https://img.shields.io/badge/spec-BRD%20v1.1-45605E?style=flat-square">
+  <a href="https://github.com/Mohamed123098/RxSuite-Pharmacy-ERP-System-/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Mohamed123098/RxSuite-Pharmacy-ERP-System-/actions/workflows/ci.yml/badge.svg"></a>
   <img alt="Stage" src="https://img.shields.io/badge/stage-core%20slice-F2A33A?style=flat-square">
   <img alt="Behaviour checks" src="https://img.shields.io/badge/behaviour%20checks-185%20passing-2E7D32?style=flat-square">
 </p>
@@ -86,7 +87,7 @@ flowchart LR
     INF["🔌 RxSuite.Infrastructure<br/>Dapper repositories · unit of work"]:::infra
     APP["⚙️ RxSuite.Application<br/>use cases · pipeline · interfaces"]:::app
     DOM["💎 RxSuite.Domain<br/>entities · rules · FEFO · ETA states"]:::domain
-    DB[("🗄️ SQL Server<br/>47 tables · 102 procedures")]:::db
+    DB[("🗄️ SQL Server<br/>97 tables · 265 procedures")]:::db
 
     WEB -. "/api" .-> API
     API --> INF
@@ -116,7 +117,13 @@ RxSuite.sln
 ├─ database/
 │  ├─ 001_Schema.sql            97 tables, keys, constraints, immutable audit and register triggers
 │  ├─ 002_Seed.sql              plans, roles, permission matrix (BRD section 9), SAMPLE drug database
-│  └─ StoredProcedures/         one file per module, one region per procedure
+│  └─ StoredProcedures/         one file per module (01-16), one region per procedure
+├─ .github/workflows/ci.yml     build, checks, SQL Server, smoke test, React build
+├─ scripts/
+│  ├─ db/deploy.sh              creates the database from the scripts
+│  └─ ci/smoke.sh               end-to-end run against a live API
+├─ tests/
+│  └─ RxSuite.BehaviourChecks   496 checks of the use cases against in-memory repositories
 ├─ docs/
 │  ├─ public-api.md             developer guide: OAuth2, the read API, webhooks and signatures
 │  └─ assets/                   logo and banner
@@ -611,8 +618,15 @@ A use case lives in one file with the regions `Command`/`Query`, `Validator`, `H
 
 **You need:** .NET 11 SDK, SQL Server, Node.js (for the front end only).
 
-1. **Database.** Create a database named `RxSuite`; run `database/001_Schema.sql`,
-   `database/002_Seed.sql`, then every file in `database/StoredProcedures` in order.
+1. **Database.** One script creates the `RxSuite` database and runs the schema, the seed and every
+   procedure file in order, then checks that no procedure names a missing object:
+
+   ```bash
+   SQLCMD="sqlcmd -S localhost -U sa -P <password> -C" scripts/db/deploy.sh
+   ```
+
+   (On Windows with SQL Server Management Studio: run `001_Schema.sql`, `002_Seed.sql`, then each file
+   in `database/StoredProcedures` from 01 to 16.)
 2. **Prices.** Set plan prices in `dbo.Plans` (the BRD leaves them "TBC"; they are seeded as 0).
 3. **Settings.** Set `ConnectionStrings:Default` (and `Webhooks:PaymentSecret`) in
    `src/RxSuite.Api/appsettings.json`, and the image key outside source control:
@@ -640,6 +654,12 @@ A use case lives in one file with the regions `Command`/`Query`, `Validator`, `H
    ```
 
    It runs on http://localhost:5173 and proxies `/api` to the API.
+6. **Checks.**
+
+   ```bash
+   dotnet run --project tests/RxSuite.BehaviourChecks      # 496 checks, no database needed
+   HOST=https://localhost:7080 scripts/ci/smoke.sh          # end to end on a running API and database
+   ```
 
 ---
 
@@ -970,18 +990,34 @@ terminals), INT-06 (distributors), INT-07 (insurer/TPA connections), INT-08 (HL7
 
 ## 🔬 Verification status
 
-> [!WARNING]
-> This code has **not** been built on .NET 11 with the real NuGet packages, and the SQL scripts have
-> **not** been executed on SQL Server. Do both before relying on it.
+Every push runs [`.github/workflows/ci.yml`](.github/workflows/ci.yml) on GitHub:
+
+```mermaid
+flowchart LR
+    P["⬆️ push / PR"] --> B["🧱 .NET 11 SDK<br/>NuGet restore<br/>build, warnings = errors"]
+    B --> C["✅ 496 behaviour checks"]
+    P --> D[("🗄️ SQL Server 2022<br/>schema · seed · 16 procedure files<br/>missing-object check")]
+    D --> A["🚀 API on that database"]
+    A --> S["🔥 Smoke test<br/>sign-up → sale → return<br/>OAuth2 → public API → import<br/>every list and report"]
+    A --> J["⏱️ Background jobs<br/>no errors in the log"]
+    P --> W["⚛️ React build"]
+```
 
 | Check | Result |
 |---|---|
-| Compile | ✅ Warning-free on the .NET 10 SDK with stand-ins for Dapper and Microsoft.Data.SqlClient (the .NET 11 SDK and NuGet were not reachable where this was built) |
-| Behaviour | ✅ 496 checks of the use cases and domain rules pass against in-memory repositories |
-| HTTP | ✅ Run end to end with in-memory repositories: sign-up, login, token, permissions, sale, return, shift report, webhook, background jobs |
-| SQL syntax | ✅ Scripts pass a T-SQL syntax parser; every procedure name and parameter matches its C# call |
-| Build on .NET 11 | ❌ Not done |
-| SQL on a real server | ❌ Not done |
+| Build on .NET 11 | ✅ .NET 11 SDK with the real NuGet packages, no warnings |
+| Behaviour | ✅ 496 checks of the use cases and domain rules (`tests/RxSuite.BehaviourChecks`) |
+| SQL on a real server | ✅ SQL Server 2022: 97 tables, 265 procedures and 4 functions created, no procedure refers to a missing object |
+| End to end | ✅ The API on that database: the main path of a new pharmacy (sign-up, staff, item, receipt, shift, sale, return), the 8.16 path (alerts, API client, OAuth2 token, public API, webhook, import with an error file), a pharmacist's clinical screens, and every list and report answer without a server error |
+| Front end | ✅ The React template builds |
+
+> [!NOTE]
+> The first CI runs found what the sandbox build could not: a foreign key created before its table
+> (`Sales → Patients`), an aggregate SQL Server rejects in a forecasting procedure, and a NuGet package
+> that .NET 11 now ships with the platform. All three are fixed.
+>
+> Still to do before production: a load test, and the adapters for the outside services (ETA signing,
+> WhatsApp, SMS, Paymob/Fawry, insurers' APIs).
 
 ---
 
