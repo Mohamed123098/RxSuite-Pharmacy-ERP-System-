@@ -82,14 +82,14 @@ internal sealed class SaleRepository(IDbSession session, ICurrentUser currentUse
         var id = await ExecuteScalarAsync<long>("dbo.usp_Sale_Insert", Scoped(new
         {
             s.BranchId, s.ShiftId, s.CashierId, s.PharmacistId, s.OfflineId, s.BuyerName, s.BuyerNationalId,
-            s.BuyerTaxNumber, s.InvoiceDiscountPercent, s.Total, s.VatTotal, s.ChangeGiven, s.SoldAtUtc,
+            s.BuyerTaxNumber, s.InvoiceDiscountPercent, s.Total, s.VatTotal, s.ChangeGiven, s.SoldAtUtc, s.PatientId,
             LinesJson = Json(s.Lines.Select(l => new
             {
                 l.LineNumber, l.ItemId, l.ItemName, UnitType = (byte)l.UnitType, l.Quantity, l.BaseUnitsPerUnit,
                 l.UnitPrice, l.DiscountPercent, l.VatRate, l.LineTotal, l.VatAmount
             })),
             AllocationsJson = Json(s.Lines.SelectMany(l => l.Allocations)
-                .Select(a => new { a.LineNumber, a.BatchId, a.Quantity })),
+                .Select(a => new { a.LineNumber, a.BatchId, a.Quantity, a.UnitCost })),
             PaymentsJson = Json(s.Payments.Select(p => new { Method = (byte)p.Method, p.Amount, p.Reference }))
         }), ct);
 

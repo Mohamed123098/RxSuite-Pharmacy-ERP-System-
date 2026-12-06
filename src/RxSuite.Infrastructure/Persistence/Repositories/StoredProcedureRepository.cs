@@ -31,6 +31,9 @@ internal abstract class StoredProcedureRepository(IDbSession session, ICurrentUs
         return scoped;
     }
 
+    /// <summary>The logged-in user's tenant, for objects created in a repository (a default setting, say).</summary>
+    protected int CurrentTenantId => currentUser.TenantId;
+
     /// <summary>The same as <see cref="Scoped"/>, plus @UserId for procedures that record who acted.</summary>
     protected DynamicParameters ScopedWithUser(object? parameters = null)
     {

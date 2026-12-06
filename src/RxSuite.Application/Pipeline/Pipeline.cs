@@ -41,13 +41,14 @@ public interface IRequestGuard
 /// <summary>Reads the marker attributes of a request type once and caches them.</summary>
 internal static class RequestTraits
 {
-    private static readonly ConcurrentDictionary<Type, (bool NoUser, string? Permission, bool NonTransactional)> Cache = new();
+    private static readonly ConcurrentDictionary<Type, (bool NoUser, string? Permission, bool NonTransactional, bool ApiClient)> Cache = new();
 
-    public static (bool NoUser, string? Permission, bool NonTransactional) Of(Type requestType) =>
+    public static (bool NoUser, string? Permission, bool NonTransactional, bool ApiClient) Of(Type requestType) =>
         Cache.GetOrAdd(requestType, type => (
             type.GetCustomAttribute<NoUserRequiredAttribute>() is not null,
             type.GetCustomAttribute<RequiresPermissionAttribute>()?.Permission,
-            type.GetCustomAttribute<NonTransactionalAttribute>() is not null));
+            type.GetCustomAttribute<NonTransactionalAttribute>() is not null,
+            type.GetCustomAttribute<ApiClientRequestAttribute>() is not null));
 }
 
 /// <summary>Guard 1: the caller is logged in and holds the permission the request asks for.</summary>
@@ -72,11 +73,18 @@ internal sealed class PermissionGuard(ICurrentUser currentUser) : IRequestGuard
 /// Guard 2 (US-USR-5 / AC-USR-2): a user who was disabled is stopped on their very next request,
 /// even though their access token has not expired yet. Costs one small read per request.
 /// </summary>
-internal sealed class ActiveUserGuard(ICurrentUser currentUser, IUserRepository users) : IRequestGuard
+internal sealed class ActiveUserGuard(ICurrentUser currentUser, IUserRepository users, IApiClientRepository apiClients) : IRequestGuard
 {
     public async Task<Error?> CheckAsync(object request, CancellationToken cancellationToken)
     {
-        if (RequestTraits.Of(request.GetType()).NoUser) return null;
+        var traits = RequestTraits.Of(request.GetType());
+        if (traits.NoUser) return null;
+        if (traits.ApiClient)
+        {
+            // INT-09: an API client's token names the client; a revoked client is refused at once.
+            var client = await apiClients.GetByClientIdAsync(currentUser.UserName, cancellationToken);
+            return client is { IsActive: true } && client.TenantId == currentUser.TenantId ? null : Errors.NotLoggedIn;
+        }
 
         var user = await users.GetByIdAsync(currentUser.UserId, cancellationToken);
         return user is { IsActive: true } ? null : Errors.NotLoggedIn;

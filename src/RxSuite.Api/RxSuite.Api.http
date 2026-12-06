@@ -1,6 +1,7 @@
 @host = https://localhost:7080
 # After logging in, paste the accessToken here:
 @token = PASTE_ACCESS_TOKEN
+@apiToken = PASTE_PUBLIC_API_ACCESS_TOKEN
 
 ### 1. Plans (public)
 GET {{host}}/api/public/plans
@@ -45,7 +46,7 @@ Content-Type: application/json
 {
   "code": "PARA500", "nameEn": "Paracetamol 500mg", "nameAr": "باراسيتامول ٥٠٠", "scientificName": "Paracetamol",
   "strength": "500mg", "dosageForm": "Tablet", "stripsPerBox": 3, "unitsPerStrip": 10, "officialPrice": 90,
-  "sellingPrice": 90, "vatRate": 0, "etaItemCode": "EG-000-1", "isRxOnly": false, "isControlled": false,
+  "sellingPrice": 90, "vatRate": 0, "etaItemCode": "EG-000-1", "isRxOnly": false, "controlSchedule": "None",
   "reorderLevel": 60, "barcodes": ["6221234567890"]
 }
 
@@ -109,4 +110,786 @@ Authorization: Bearer {{token}}
 
 ###
 GET {{host}}/api/audit-log?pageSize=20
+Authorization: Bearer {{token}}
+
+### ===== BRD 8.6 Prescriptions and 8.7 Controlled drugs =====
+# Log in as the pharmacist for these: the owner is not a licensed pharmacist.
+
+### 14. Find a medicine in the central drug database (sample data in 002_Seed.sql)
+GET {{host}}/api/drugs?term=amox
+Authorization: Bearer {{token}}
+
+### 15. Item linked to the drug database: Rx status and control table come from it (owner)
+POST {{host}}/api/items
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "code": "AMX500", "nameEn": "Amoxicillin 500", "nameAr": "أموكسيسيلين 500", "scientificName": "Amoxicillin",
+  "strength": "500mg", "dosageForm": "Capsule", "stripsPerBox": 2, "unitsPerStrip": 8, "officialPrice": 120,
+  "sellingPrice": 120, "vatRate": 0, "isRxOnly": false, "controlSchedule": "None", "reorderLevel": 0, "drugId": 1
+}
+
+### 16. Patient with a penicillin allergy (US-RX-3)
+POST {{host}}/api/patients
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "fullName": "Mona Ali", "nationalId": "29001011234567", "mobile": "01011111111", "birthDate": "1990-01-01",
+  "allergies": [ { "allergenCode": "PENICILLINS", "note": "rash" } ] }
+
+### 17. Prescriber
+POST {{host}}/api/prescribers
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "fullName": "Dr Hany", "specialty": "GP", "licenceNumber": "LIC-77", "clinic": "Al Nour Clinic" }
+
+### 18. Alerts panel before recording (AC-RX-1: allergy alert)
+POST {{host}}/api/clinical-checks
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "patientId": 1, "items": [ { "itemId": 2, "doseUnits": 1, "frequencyPerDay": 3 } ] }
+
+### 19. Record the prescription: 3 boxes, no refills. The response carries the alerts.
+POST {{host}}/api/prescriptions
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "branchId": 1, "patientId": 1, "prescriberId": 1, "prescriptionNumber": "RX-100", "prescribedOn": "2026-11-25",
+  "diagnosis": "Tonsillitis",
+  "lines": [ { "itemId": 2, "unit": "Box", "quantity": 3, "refillsAllowed": 0, "doseUnits": 1, "frequencyPerDay": 3, "durationDays": 7 } ] }
+
+### 20. Attach the prescription photo (stored encrypted; set PrescriptionImages:Key first)
+POST {{host}}/api/prescriptions/1/images
+Authorization: Bearer {{token}}
+Content-Type: multipart/form-data; boundary=rx
+
+--rx
+Content-Disposition: form-data; name="file"; filename="rx.jpg"
+Content-Type: image/jpeg
+
+< ./rx.jpg
+--rx--
+
+### 21. Dispense 1 box at the till. The allergy alert needs an override with a reason (BR-RX-2).
+#     Use the alert code returned by step 19.
+POST {{host}}/api/sales
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "branchId": 1, "prescriptionId": 1,
+  "lines": [ { "itemId": 2, "unit": "Box", "quantity": 1 } ],
+  "payments": [ { "method": "Cash", "amount": 200 } ],
+  "alertOverrides": [ { "alertCode": "ALLERGY:2:AMOXICILLIN", "reason": "Prescriber confirmed by phone" } ],
+  "counsellingNote": "Take after meals, finish the course"
+}
+
+### 22. AC-RX-2: the prescription now shows 2 boxes remaining
+GET {{host}}/api/prescriptions/1
+Authorization: Bearer {{token}}
+
+### 23. Labels in Arabic and English for that sale (RX-07)
+GET {{host}}/api/sales/2/labels
+Authorization: Bearer {{token}}
+
+### 24. Patient profile: allergies, history from every branch, what is still to collect (RX-08)
+GET {{host}}/api/patients/1
+Authorization: Bearer {{token}}
+
+### 25. Controlled register of an item, and its CSV for the inspector (CTL-04, CTL-07)
+GET {{host}}/api/controlled-register?branchId=1&itemId=3&from=2026-11-01&to=2026-11-30
+Authorization: Bearer {{token}}
+
+###
+GET {{host}}/api/controlled-register/export?branchId=1&itemId=3&from=2026-11-01&to=2026-11-30
+Authorization: Bearer {{token}}
+
+### 26. Weekly count of the locked cabinet, signed with the pharmacist's own PIN (CTL-06)
+POST {{host}}/api/controlled-register/balance-checks
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "branchId": 1, "itemId": 3, "countedQuantity": 40, "pin": "2222", "note": null }
+
+### 27. Owner's alerts: mismatches and overdue counts (US-CTL-3)
+GET {{host}}/api/controlled-register/status?branchId=1&onlyNeedingAttention=true
+Authorization: Bearer {{token}}
+
+### ===== BRD 8.8 Multi-branch and warehouse =====
+
+### 28. A branch asks the warehouse (branch 3) for 20 boxes (US-MBR-2)
+POST {{host}}/api/transfers/requests
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "fromBranchId": 3, "toBranchId": 1, "lines": [ { "itemId": 1, "unit": "Box", "quantity": 20 } ], "note": "Weekly refill" }
+
+### 29. HQ approves, the warehouse ships (FEFO batches; the stock is now in transit)
+POST {{host}}/api/transfers/1/approve
+Authorization: Bearer {{token}}
+
+###
+POST {{host}}/api/transfers/1/ship
+Authorization: Bearer {{token}}
+
+### 30. The branch receives 18 of 20 boxes (AC-MBR-1). sourceBatchId comes from the ship response.
+POST {{host}}/api/transfers/1/receive
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "lines": [ { "sourceBatchId": 1, "quantityReceived": 540 } ], "note": "2 boxes crushed in the van" }
+
+### 31. Shortages for HQ and the source
+GET {{host}}/api/transfers?status=ReceivedWithShortage
+Authorization: Bearer {{token}}
+
+### 32. Branch 1 sells paracetamol at its own price (MBR-02)
+PUT {{host}}/api/branches/1/items/1/settings
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "sellingPrice": 85, "minStock": 100, "maxStock": 2000, "isHidden": false }
+
+### 33. HQ views: stock matrix, rebalancing suggestions, branch comparison
+GET {{host}}/api/hq/stock-matrix?term=para
+Authorization: Bearer {{token}}
+
+###
+GET {{host}}/api/hq/rebalancing?salesWindowDays=30
+Authorization: Bearer {{token}}
+
+###
+GET {{host}}/api/hq/branch-performance?from=2026-11-01&to=2026-11-30
+Authorization: Bearer {{token}}
+
+### 34. BRD 8.10: an insurer, then its plan (80% OTC, 90% Rx, 3,000 EGP a year, one excluded item, one needing approval)
+POST {{host}}/api/insurance/insurers
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "name": "Misr Insurance", "code": "MISR" }
+
+###
+POST {{host}}/api/insurance/plans
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "insurerId": 1, "name": "Gold", "validFrom": "2026-01-01", "validTo": "2026-12-31",
+  "prescriptionCoverage": 90, "overTheCounterCoverage": 80, "controlledCoverage": 0,
+  "fixedCoPayPerVisit": 0, "perVisitLimit": null, "annualLimit": 3000,
+  "formularyMode": "Open", "contractDiscountPercent": 0,
+  "items": [ { "itemId": 2, "rule": "Excluded", "contractPrice": null },
+             { "itemId": 3, "rule": "RequiresApproval", "contractPrice": 90 } ]
+}
+
+### 35. The patient's card, then the counter's eligibility check (INS-02, INS-03)
+POST {{host}}/api/insurance/cards
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "patientId": 1, "planId": 1, "memberId": "M-555", "validFrom": "2026-01-01", "validTo": "2026-12-31",
+  "principalMemberId": null, "relationship": null }
+
+###
+GET {{host}}/api/insurance/cards/1/eligibility
+Authorization: Bearer {{token}}
+
+### 36. AC-INS-1: a 200 EGP item at 80%. The cashier tenders only the patient's 40 EGP;
+###     the 160 EGP insurance credit is added by the system. "TEL-1" is the reference from the phone call.
+POST {{host}}/api/sales
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "branchId": 1,
+  "lines": [ { "itemId": 4, "unit": "Box", "quantity": 1 } ],
+  "payments": [ { "method": "Cash", "amount": 40 } ],
+  "prescriptionId": 1,
+  "insurance": { "cardId": 1, "eligibilityReference": "TEL-1" }
+}
+
+### 37. Pre-approval for an item that needs one (quantities in the smallest unit), then the insurer's answer
+POST {{host}}/api/insurance/pre-approvals
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "cardId": 1, "prescriptionId": null, "items": [ { "itemId": 3, "quantity": 10 } ] }
+
+###
+POST {{host}}/api/insurance/pre-approvals/1/decision
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "approved": [ { "itemId": 3, "quantity": 10 } ], "approvalNumber": "PA-77", "note": null }
+
+### 38. The month's claim for the insurer; sales without a prescription image come back as "excluded"
+POST {{host}}/api/insurance/claims/batches
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "insurerId": 1, "year": 2026, "month": 11 }
+
+###
+POST {{host}}/api/insurance/claims/batches/1/submit
+Authorization: Bearer {{token}}
+
+###
+GET {{host}}/api/insurance/claims/batches/1/export
+Authorization: Bearer {{token}}
+
+### 39. The insurer pays 100 of 160 and rejects 60 (INS-08); the 60 is then resubmitted
+POST {{host}}/api/insurance/claims/batches/1/payments
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "amount": 100, "reference": "TRF-9", "receivedOn": "2026-12-15",
+  "lines": [ { "saleId": 1, "paidAmount": 100, "rejectedAmount": 60, "rejectionReason": "Above contract price" } ] }
+
+###
+POST {{host}}/api/insurance/claims/resubmit
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "saleIds": [ 1 ], "note": "Contract price corrected" }
+
+### 40. Reports: rejection rate and reasons, then ageing (INS-09)
+GET {{host}}/api/insurance/claims/report?from=2026-11-01&to=2026-11-30
+Authorization: Bearer {{token}}
+
+###
+GET {{host}}/api/insurance/claims/ageing
+Authorization: Bearer {{token}}
+
+### 41. BRD 8.11: the counter registers a customer with consents (mobile in any format)
+POST {{host}}/api/customers
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "fullName": "Ali Hassan", "mobile": "+20 100 555 1234", "gender": "Male", "birthDate": "1980-03-01",
+  "address": "Beni Suef",
+  "consents": [ { "type": "DataProcessing", "granted": true, "channel": "InPerson" },
+                { "type": "RefillReminders", "granted": true, "channel": "InPerson" } ]
+}
+
+### 42. US-CRM-1: find by mobile; then the profile (health data only for pharmacists and the owner)
+GET {{host}}/api/customers?term=0100555
+Authorization: Bearer {{token}}
+
+###
+GET {{host}}/api/customers/1
+Authorization: Bearer {{token}}
+
+### 43. Marketing consent, separately (CRM-02); a long-term condition (pharmacist)
+POST {{host}}/api/customers/1/consents
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "type": "Marketing", "granted": true, "channel": "WhatsApp" }
+
+###
+POST {{host}}/api/customers/1/conditions
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "conditionCode": "DIABETES", "note": "type 2" }
+
+### 44. The points programme: 1 point per EGP, 1 point = 0.10 EGP, 50 at a time, 12 months, Silver from 3,000 a year
+PUT {{host}}/api/loyalty/program
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "isEnabled": true, "pointsPerEgp": 1, "prescriptionMultiplier": 1, "overTheCounterMultiplier": 1.5,
+  "controlledMultiplier": 0, "pointValue": 0.1, "minRedeemPoints": 50, "expiryMonths": 12,
+  "tiers": [ { "name": "Silver", "minPointsPerYear": 3000, "earnMultiplier": 1.25 },
+             { "name": "Gold", "minPointsPerYear": 10000, "earnMultiplier": 1.5 } ],
+  "excludedItemIds": [ 2 ]
+}
+
+### 45. A sale for the customer: 100 points pay 10 EGP, the rest in cash (POS-09, CRM-04)
+POST {{host}}/api/sales
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "branchId": 1,
+  "lines": [ { "itemId": 4, "unit": "Box", "quantity": 1 } ],
+  "payments": [ { "method": "Cash", "amount": 190 } ],
+  "customerId": 1,
+  "redeemPoints": 100
+}
+
+### 46. Credit account: open it with a limit, sell on it, collect a payment, see the statement (CRM-06)
+PUT {{host}}/api/customers/1/credit-limit
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "limit": 1500 }
+
+###
+POST {{host}}/api/sales
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "branchId": 1, "lines": [ { "itemId": 3, "unit": "Box", "quantity": 1 } ],
+  "payments": [ { "method": "CustomerCredit", "amount": 100 } ], "customerId": 1 }
+
+###
+POST {{host}}/api/customers/1/credit/payments
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "branchId": 1, "amount": 60, "method": "Cash", "reference": null }
+
+###
+GET {{host}}/api/customers/1/credit/statement?from=2026-12-01&to=2026-12-31
+Authorization: Bearer {{token}}
+
+### 47. Refill reminders: added automatically from dosed prescriptions; by hand for other medicines (CRM-05)
+POST {{host}}/api/refill-reminders
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "patientId": 1, "itemId": 3, "branchId": 1, "daysOfSupply": 30 }
+
+###
+GET {{host}}/api/refill-reminders?from=2026-12-01&to=2026-12-31&status=Scheduled
+Authorization: Bearer {{token}}
+
+### 48. A campaign to diabetic customers who accepted marketing (CRM-07, BR-CRM-1): preview, create, send
+POST {{host}}/api/campaigns/preview
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "conditionCode": "DIABETES" }
+
+###
+POST {{host}}/api/campaigns
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "name": "Diabetes week", "channel": "WhatsApp", "body": "{name}، فحص سكر مجاني عندنا الأسبوع ده",
+  "criteria": { "conditionCode": "DIABETES" } }
+
+###
+POST {{host}}/api/campaigns/1/send
+Authorization: Bearer {{token}}
+
+### 49. Privacy requests (CRM-08): export everything, then anonymise
+GET {{host}}/api/customers/1/data-export
+Authorization: Bearer {{token}}
+
+###
+POST {{host}}/api/customers/1/anonymise
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "reason": "Customer asked by phone on 2 Dec 2026" }
+
+### 50. BRD 8.12: a delivery zone for branch 1 (fee 20, minimum 100, 45 minutes)
+POST {{host}}/api/delivery-zones
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "branchId": 1, "name": "East", "areas": [ "Nasr City", "Heliopolis" ], "fee": 20, "minOrder": 100, "etaMinutes": 45, "isActive": true }
+
+### 51. The web shop, no login: catalogue (OTC only), delivery to an area, then an order paid on delivery
+GET {{host}}/api/public/shops/1/catalogue?term=vitamin&branchId=1
+
+###
+GET {{host}}/api/public/shops/1/delivery-options?area=Heliopolis
+
+###
+POST {{host}}/api/public/shops/1/orders
+Content-Type: application/json
+
+{
+  "channel": "Web", "mobile": "01005556666", "name": "Hoda", "fulfilment": "Delivery",
+  "area": "Heliopolis", "address": "12 Merghany St", "payment": "CashOnDelivery",
+  "lines": [ { "itemId": 4, "unit": "Box", "quantity": 1 } ],
+  "rxImages": null, "note": "Please call before coming"
+}
+
+### 52. US-ONL-2: the patient's tracking page (the token comes back from the order)
+GET {{host}}/api/public/orders/REPLACE_WITH_THE_32_CHARACTER_TOKEN
+
+### 53. ONL-04: the inbox (late first), confirm (stock reserved), prepare, ready
+GET {{host}}/api/online-orders?branchId=1
+Authorization: Bearer {{token}}
+
+###
+POST {{host}}/api/online-orders/1/confirm
+Authorization: Bearer {{token}}
+
+###
+POST {{host}}/api/online-orders/1/advance
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "step": "StartPreparing" }
+
+###
+POST {{host}}/api/online-orders/1/advance
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "step": "MarkReady" }
+
+### 54. The driver starts a run (with 100 EGP change), the branch sends the order out with them
+POST {{host}}/api/driver/runs
+Authorization: Bearer {{driverToken}}
+Content-Type: application/json
+
+{ "branchId": 1, "openingFloat": 100 }
+
+###
+POST {{host}}/api/online-orders/1/dispatch
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "driverId": 7 }
+
+### 55. US-ONL-4: the driver's list, delivered with 220 EGP and a proof photo, then the run's cash (ONL-08)
+GET {{host}}/api/driver/deliveries
+Authorization: Bearer {{driverToken}}
+
+###
+POST {{host}}/api/driver/deliveries/1/delivered
+Authorization: Bearer {{driverToken}}
+Content-Type: multipart/form-data; boundary=b
+
+--b
+Content-Disposition: form-data; name="cashCollected"
+
+220
+--b
+Content-Disposition: form-data; name="proof"; filename="door.jpg"
+Content-Type: image/jpeg
+
+< ./door.jpg
+--b--
+
+###
+POST {{host}}/api/driver/runs/9/end
+Authorization: Bearer {{driverToken}}
+Content-Type: application/json
+
+{ "countedCash": 320, "note": null, "approval": null }
+
+### 56. US-ONL-1: a prescription photo on WhatsApp (sent by the WhatsApp adapter with the shared secret)
+POST {{host}}/api/webhooks/whatsapp/1
+X-Webhook-Secret: {{whatsappSecret}}
+Content-Type: application/json
+
+{ "from": "+201001234567", "name": "Mona", "text": "عايز الروشتة دي",
+  "image": { "contentType": "image/png", "content": "iVBORw0KGgoAAAANSUhEUg==" } }
+
+### 57. Route it, then the pharmacist prices it with a payment link (BR-ONL-1)
+POST {{host}}/api/online-orders/2/assign
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "branchId": 1, "fulfilment": "Delivery", "area": "Nasr City", "address": "5 Abbas St" }
+
+###
+POST {{host}}/api/online-orders/2/quote
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "lines": [ { "itemId": 1, "unit": "Box", "quantity": 1 } ], "payment": "Online" }
+
+### 58. AC-ONL-1: Paymob confirms the payment -> the order is confirmed, stock reserved, "preparing"
+POST {{host}}/api/webhooks/online-payment
+X-Webhook-Secret: {{paymentSecret}}
+Content-Type: application/json
+
+{ "tenantId": 1, "orderId": 2, "reference": "PMB-1", "amount": 140 }
+
+### 59. Cancel: stock released, the online payment refunded (BR-ONL-2)
+POST {{host}}/api/online-orders/2/cancel
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "reason": "The brand on the prescription is out of stock" }
+
+### ================= Hospital inpatient pharmacy (BRD 8.13) =================
+### 60. A ward with its beds in the hospital branch (branch type Hospital)
+POST {{host}}/api/hospital/wards
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "branchId": 3, "code": "MED1", "name": "Medical 1",
+  "beds": [ { "room": "101", "code": "101-A" }, { "room": "101", "code": "101-B" } ] }
+
+### 61. HSP-01 (HL7 A01): admit a patient into a free bed
+POST {{host}}/api/hospital/admissions
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "branchId": 3, "patientId": 1, "mrn": "MRN-1001", "wardId": 1, "bedId": 1, "payer": "SelfPay", "externalId": "V-77" }
+
+### 62. HSP-02: paracetamol 1 tablet by mouth every 8 hours
+POST {{host}}/api/hospital/orders
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "admissionId": 1, "itemId": 1, "doseUnits": 1, "route": "Oral", "frequencyHours": 8, "prescriberId": 1 }
+
+### 63. HSP-03: the pharmacist's queue (alerts, overdue STAT first), then verify
+GET {{host}}/api/hospital/orders/verification-queue?branchId=3
+Authorization: Bearer {{token}}
+
+###
+POST {{host}}/api/hospital/orders/1/verify
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "overrides": [] }
+
+### 64. AC-HSP-1: the 24-hour cart list (3 doses with labels), then send it
+GET {{host}}/api/hospital/wards/1/cart?fromUtc=2026-12-02T06:00:00Z
+Authorization: Bearer {{token}}
+
+###
+POST {{host}}/api/hospital/wards/1/cart
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "fromUtc": "2026-12-02T06:00:00Z" }
+
+### 65. BR-HSP-1: a STAT dose leaves before verification
+POST {{host}}/api/hospital/orders/2/doses?kind=Stat
+Authorization: Bearer {{token}}
+
+### 66. HSP-06 (US-HSP-2): the nurse records a dose; the ward's MAR
+POST {{host}}/api/hospital/doses/1/administration
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "status": "Held", "reason": "Nil by mouth for endoscopy" }
+
+###
+GET {{host}}/api/hospital/wards/1/mar?fromUtc=2026-12-02T00:00:00Z&toUtc=2026-12-03T00:00:00Z
+Authorization: Bearer {{token}}
+
+### 67. HSP-07: unused doses back to the pharmacy (credited)
+POST {{host}}/api/hospital/doses/returns
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "doseIds": [2, 3], "resaleable": true }
+
+### 68. BR-HSP-2 / HSP-08: the bill (issued - returned) and its CSV for the HIS
+GET {{host}}/api/hospital/admissions/1/bill
+Authorization: Bearer {{token}}
+
+###
+GET {{host}}/api/hospital/admissions/1/bill/export
+Authorization: Bearer {{token}}
+
+### 69. HL7 A03 discharge, then the discharge print (HSP-09)
+POST {{host}}/api/hospital/admissions/1/discharge
+Authorization: Bearer {{token}}
+
+###
+GET {{host}}/api/hospital/admissions/1/discharge-summary
+Authorization: Bearer {{token}}
+
+### ================= Reports (BRD 8.14) =================
+### 70. REP-01: the owner's dashboard (all my branches), and one branch (REP-02)
+GET {{host}}/api/reports/dashboard
+Authorization: Bearer {{token}}
+
+###
+GET {{host}}/api/reports/dashboard?branchId=1
+Authorization: Bearer {{token}}
+
+### 71. The report library this user may open
+GET {{host}}/api/reports
+Authorization: Bearer {{token}}
+
+### 72. REP-03: November's sales by cashier (net of returns, profit and margin)
+GET {{host}}/api/reports/sales?from=2026-11-01&to=2026-11-30&groupBy=cashier
+Authorization: Bearer {{token}}
+
+### 73. REP-04 (US-REP-3): dead stock (no sale in 120 days) and slow movers
+GET {{host}}/api/reports/dead-stock?days=120
+Authorization: Bearer {{token}}
+
+###
+GET {{host}}/api/reports/slow-movers?days=60&branchId=1
+Authorization: Bearer {{token}}
+
+### 74. REP-05: purchases by supplier, and supplier ageing
+GET {{host}}/api/reports/purchases?from=2026-11-01&to=2026-11-30&groupBy=supplier
+Authorization: Bearer {{token}}
+
+###
+GET {{host}}/api/reports/supplier-ageing
+Authorization: Bearer {{token}}
+
+### 75. REP-07: export to Excel (Arabic, right-to-left) or CSV (English)
+GET {{host}}/api/reports/expiry/export?from=2026-12-01&to=2027-03-31
+Authorization: Bearer {{token}}
+
+###
+GET {{host}}/api/reports/sales/export?from=2026-11-01&to=2026-11-30&groupBy=item&format=Csv&lang=en
+Authorization: Bearer {{token}}
+
+### 76. AC-REP-1: the daily summary at 8:00 AM to the owner by WhatsApp
+POST {{host}}/api/reports/schedules
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "name": "ملخص الصيدلية اليومي", "frequency": "Daily", "at": "08:00:00", "recipients": ["01001234567"], "channel": "WhatsApp" }
+
+### 77. A weekly summary on Sunday 9:00 for one branch, then try it now
+POST {{host}}/api/reports/schedules
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "name": "ملخص الأسبوع - فرع المعادي", "frequency": "Weekly", "at": "09:00:00", "dayOfWeek": "Sunday", "branchId": 1,
+  "recipients": ["01001234567", "01112223334"] }
+
+###
+POST {{host}}/api/reports/schedules/1/send-now
+Authorization: Bearer {{token}}
+
+### ================= AI demand forecasting (BRD 8.15) =================
+### 78. AI-03: a supplier's lead time and minimum order for an item
+PUT {{host}}/api/suppliers/1/items/1/terms
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "leadTimeDays": 5, "minOrderBoxes": 2, "isPreferred": true }
+
+### 79. Run the branch's forecast now (it also runs every night), 12 weeks ahead
+POST {{host}}/api/branches/1/forecast/run?horizonWeeks=12
+Authorization: Bearer {{token}}
+
+### 80. AC-AI-1: reorder suggestions with forecast demand, stock, suggested boxes and the reason
+GET {{host}}/api/branches/1/reorder-suggestions?lang=ar
+Authorization: Bearer {{token}}
+
+### 81. AI-06: accept one, order fewer of another, reject a third
+POST {{host}}/api/branches/1/reorder-suggestions/decisions
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "decisions": [
+    { "suggestionId": 1, "action": "Accept" },
+    { "suggestionId": 2, "action": "Edit", "boxes": 3, "note": "small shelf" },
+    { "suggestionId": 3, "action": "Reject", "note": "being discontinued" } ] }
+
+### 82. BR-AI-2: the accepted suggestions become purchase orders (one per supplier) for approval
+POST {{host}}/api/branches/1/reorder-suggestions/order
+Authorization: Bearer {{token}}
+
+### 83. Forecast view of one item (history, forecast with range, MAPE/WAPE, classes)
+GET {{host}}/api/branches/1/forecast/items/1
+Authorization: Bearer {{token}}
+
+### 84. AI-04 / US-AI-2: ABC/XYZ matrix, and dead stock only
+GET {{host}}/api/branches/1/forecast/analysis
+Authorization: Bearer {{token}}
+
+###
+GET {{host}}/api/branches/1/forecast/analysis?deadOnly=true
+Authorization: Bearer {{token}}
+
+### 85. INT-01: my alerts (the bell), unread only
+GET {{host}}/api/notifications?unreadOnly=true
+Authorization: Bearer {{token}}
+
+### 86. US-INT-1: low stock by WhatsApp too; near-expiry alerts off
+PUT {{host}}/api/notifications/preferences
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "preferences": [
+    { "type": "LowStock", "channels": "InApp, WhatsApp" },
+    { "type": "NearExpiry", "channels": "None" } ] }
+
+### 87. BR-INT-1: every alert with each channel's delivery status
+GET {{host}}/api/notifications/log?from=2026-12-01&to=2026-12-04
+Authorization: Bearer {{token}}
+
+### 88. INT-11: connect the SMS provider (credentials stored encrypted, never returned)
+PUT {{host}}/api/integrations/Sms
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "provider": "Victory Link", "credentials": { "username": "rx", "password": "change-me", "sender": "RxSuite" } }
+
+### 89. INT-11: integrations' health and the retry queues
+GET {{host}}/api/integrations/health
+Authorization: Bearer {{token}}
+
+### 90. INT-09: an API client for the chain's ERP (the secret is shown once)
+POST {{host}}/api/integrations/api-clients
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "name": "Chain ERP", "scopes": ["items.read", "stock.read", "sales.read"] }
+
+### 91. INT-09: OAuth2 client credentials -> access token (see docs/public-api.md)
+POST {{host}}/api/public/oauth/token
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=client_credentials&client_id=rxc_xxx&client_secret=rxs_xxx&scope=items.read stock.read
+
+### 92. INT-09: items, 200 a page (use the access token from 91)
+GET {{host}}/api/public/v1/items?page=1&pageSize=200
+Authorization: Bearer {{apiToken}}
+
+###
+GET {{host}}/api/public/v1/stock?branchId=1
+Authorization: Bearer {{apiToken}}
+
+### 93. INT-09: a signed webhook for sales and low stock (the signing secret is shown once)
+POST {{host}}/api/integrations/webhooks
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "url": "https://erp.example.com/rxsuite", "events": ["sale.created", "stock.low"] }
+
+###
+GET {{host}}/api/integrations/webhooks/deliveries?status=Failed
+Authorization: Bearer {{token}}
+
+### 94. INT-10: the items template
+GET {{host}}/api/imports/templates/Items
+Authorization: Bearer {{token}}
+
+### 95. AC-INT-1: check the filled file first (nothing is saved)
+POST {{host}}/api/imports/Items?dryRun=true
+Authorization: Bearer {{token}}
+Content-Type: multipart/form-data; boundary=rx
+
+--rx
+Content-Disposition: form-data; name="file"; filename="items.xlsx"
+Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet
+
+< ./items.xlsx
+--rx--
+
+### 96. AC-INT-1: import the valid rows, then download the rejected rows with reasons
+POST {{host}}/api/imports/Items?dryRun=false
+Authorization: Bearer {{token}}
+Content-Type: multipart/form-data; boundary=rx
+
+--rx
+Content-Disposition: form-data; name="file"; filename="items.xlsx"
+Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet
+
+< ./items.xlsx
+--rx--
+
+###
+GET {{host}}/api/imports/1/errors
 Authorization: Bearer {{token}}

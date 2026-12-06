@@ -9,7 +9,14 @@ namespace RxSuite.Domain.Sales;
 #region Enums
 
 /// <summary>POS-10 payment methods built so far. Insurance share, credit and loyalty come with their modules.</summary>
-public enum PaymentMethod : byte { Cash = 1, Card = 2, MobileWallet = 3, Fawry = 4, InstaPay = 5 }
+public enum PaymentMethod : byte
+{
+    Cash = 1, Card = 2, MobileWallet = 3, Fawry = 4, InstaPay = 5,
+    InsuranceCredit = 6,  // the insurer's share, added by the system (INS-05)
+    LoyaltyPoints = 7,    // points spent, added by the system (CRM-04)
+    CustomerCredit = 8,   // put on the customer's account (CRM-06)
+    OnlinePayment = 9     // paid online before delivery (ONL-01, Paymob)
+}
 
 #endregion
 
@@ -23,10 +30,13 @@ public sealed class SaleLineAllocation
     public int Quantity { get; private set; }
     public int ReturnedQuantity { get; private set; }
 
+    /// <summary>BR-REP-2: the batch's cost of one smallest unit when it was sold, kept for profit reports.</summary>
+    public decimal UnitCost { get; private set; }
+
     private SaleLineAllocation() { }
 
-    public static SaleLineAllocation Create(int lineNumber, int batchId, int quantity, int returnedQuantity = 0) =>
-        new() { LineNumber = lineNumber, BatchId = batchId, Quantity = quantity, ReturnedQuantity = returnedQuantity };
+    public static SaleLineAllocation Create(int lineNumber, int batchId, int quantity, decimal unitCost, int returnedQuantity = 0) =>
+        new() { LineNumber = lineNumber, BatchId = batchId, Quantity = quantity, UnitCost = unitCost, ReturnedQuantity = returnedQuantity };
 
     public int Remaining => Quantity - ReturnedQuantity;
 }
@@ -76,7 +86,7 @@ public sealed class SaleLine
             // BR-POS-1: prices include VAT, so the VAT part is taken out of the total.
             VatAmount = Money.Round(total - total / (1 + item.VatRate))
         };
-        line._allocations.AddRange(allocations.Select(a => SaleLineAllocation.Create(lineNumber, a.BatchId, a.Quantity)));
+        line._allocations.AddRange(allocations.Select(a => SaleLineAllocation.Create(lineNumber, a.BatchId, a.Quantity, a.UnitCost)));
         return line;
     }
 
@@ -139,6 +149,9 @@ public sealed class Sale : TenantEntity<long>
     public decimal VatTotal { get; private set; }
     public decimal ChangeGiven { get; private set; }
     public DateTime SoldAtUtc { get; private set; }
+
+    /// <summary>CRM-03: the customer the receipt belongs to, so their history covers every branch.</summary>
+    public int? PatientId { get; private set; }
     public IReadOnlyList<SaleLine> Lines => _lines;
     public IReadOnlyList<SalePayment> Payments => _payments;
 
@@ -174,6 +187,13 @@ public sealed class Sale : TenantEntity<long>
 
         sale.ApplyPayments(tendered.ToList());
         return sale;
+    }
+
+    /// <summary>Links the receipt to its customer before it is saved.</summary>
+    public void AttachCustomer(int patientId)
+    {
+        if (Id != 0) throw new DomainException("The customer is set before the receipt is saved.");
+        PatientId = patientId;
     }
 
     /// <summary>

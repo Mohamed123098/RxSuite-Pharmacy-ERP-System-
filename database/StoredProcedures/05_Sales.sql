@@ -116,16 +116,16 @@ CREATE OR ALTER PROCEDURE dbo.usp_Sale_Insert
     @TenantId INT, @BranchId INT, @ShiftId INT, @CashierId INT, @PharmacistId INT = NULL,
     @OfflineId UNIQUEIDENTIFIER = NULL, @BuyerName NVARCHAR(150) = NULL, @BuyerNationalId NVARCHAR(20) = NULL,
     @BuyerTaxNumber NVARCHAR(30) = NULL, @InvoiceDiscountPercent DECIMAL(5,2), @Total DECIMAL(18,2),
-    @VatTotal DECIMAL(18,2), @ChangeGiven DECIMAL(18,2), @SoldAtUtc DATETIME2(0),
+    @VatTotal DECIMAL(18,2), @ChangeGiven DECIMAL(18,2), @SoldAtUtc DATETIME2(0), @PatientId INT = NULL,
     @LinesJson NVARCHAR(MAX), @AllocationsJson NVARCHAR(MAX), @PaymentsJson NVARCHAR(MAX)
 AS
 BEGIN
     SET NOCOUNT ON;
 
     INSERT INTO dbo.Sales (TenantId, BranchId, ShiftId, CashierId, PharmacistId, OfflineId, BuyerName, BuyerNationalId,
-                           BuyerTaxNumber, InvoiceDiscountPercent, Total, VatTotal, ChangeGiven, SoldAtUtc)
+                           BuyerTaxNumber, InvoiceDiscountPercent, Total, VatTotal, ChangeGiven, SoldAtUtc, PatientId)
     VALUES (@TenantId, @BranchId, @ShiftId, @CashierId, @PharmacistId, @OfflineId, @BuyerName, @BuyerNationalId,
-            @BuyerTaxNumber, @InvoiceDiscountPercent, @Total, @VatTotal, @ChangeGiven, @SoldAtUtc);
+            @BuyerTaxNumber, @InvoiceDiscountPercent, @Total, @VatTotal, @ChangeGiven, @SoldAtUtc, @PatientId);
 
     DECLARE @SaleId BIGINT = CAST(SCOPE_IDENTITY() AS BIGINT);
 
@@ -138,9 +138,9 @@ BEGIN
                UnitPrice DECIMAL(18,2), DiscountPercent DECIMAL(5,2), VatRate DECIMAL(5,4), LineTotal DECIMAL(18,2),
                VatAmount DECIMAL(18,2)) j;
 
-    INSERT INTO dbo.SaleLineBatches (SaleId, LineNumber, BatchId, TenantId, Quantity)
-    SELECT @SaleId, j.LineNumber, j.BatchId, @TenantId, j.Quantity
-    FROM OPENJSON(@AllocationsJson) WITH (LineNumber INT, BatchId INT, Quantity INT) j;
+    INSERT INTO dbo.SaleLineBatches (SaleId, LineNumber, BatchId, TenantId, Quantity, UnitCost)
+    SELECT @SaleId, j.LineNumber, j.BatchId, @TenantId, j.Quantity, j.UnitCost
+    FROM OPENJSON(@AllocationsJson) WITH (LineNumber INT, BatchId INT, Quantity INT, UnitCost DECIMAL(18,6)) j;
 
     INSERT INTO dbo.SalePayments (SaleId, TenantId, Method, Amount, Reference)
     SELECT @SaleId, @TenantId, j.Method, j.Amount, j.Reference
@@ -159,7 +159,7 @@ BEGIN
     SET NOCOUNT ON;
 
     SELECT Id, TenantId, BranchId, ShiftId, CashierId, PharmacistId, OfflineId, BuyerName, BuyerNationalId,
-           BuyerTaxNumber, InvoiceDiscountPercent, Total, VatTotal, ChangeGiven, SoldAtUtc
+           BuyerTaxNumber, InvoiceDiscountPercent, Total, VatTotal, ChangeGiven, SoldAtUtc, PatientId
     FROM dbo.Sales
     WHERE Id = @SaleId AND TenantId = @TenantId;
 
@@ -169,7 +169,7 @@ BEGIN
     WHERE SaleId = @SaleId AND TenantId = @TenantId
     ORDER BY LineNumber;
 
-    SELECT LineNumber, BatchId, Quantity, ReturnedQuantity
+    SELECT LineNumber, BatchId, Quantity, ReturnedQuantity, UnitCost
     FROM dbo.SaleLineBatches
     WHERE SaleId = @SaleId AND TenantId = @TenantId
     ORDER BY LineNumber, BatchId;

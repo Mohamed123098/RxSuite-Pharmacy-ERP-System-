@@ -81,7 +81,8 @@ public sealed record CloseShiftCommand(int ShiftId, decimal CountedCash, string?
 
 internal sealed class CloseShiftHandler(
     IShiftRepository shifts, ICurrentUser currentUser, IOverrideAuthorizer overrides, IAuditTrail audit,
-    IClock clock, BusinessRules rules) : IRequestHandler<CloseShiftCommand, ShiftSummaryDto>
+    IClock clock, BusinessRules rules, Integrations.INotifier notifier, Integrations.IWebhookPublisher webhooks)
+    : IRequestHandler<CloseShiftCommand, ShiftSummaryDto>
 {
     public async Task<Result<ShiftSummaryDto>> HandleAsync(CloseShiftCommand c, CancellationToken ct)
     {
@@ -106,6 +107,16 @@ internal sealed class CloseShiftHandler(
         if (shift.Variance != 0)
             await audit.RecordAsync("POS", "ShiftVariance", shift.Id, shift.ExpectedCash?.ToString("0.00"),
                 shift.CountedCash?.ToString("0.00"), c.Note, shift.BranchId, ct);
+
+        // INT-01: a variance above the tolerance is an alert for the managers; INT-09: every close is an event.
+        if (Math.Abs(shift.Variance ?? 0) > rules.Pos.ShiftVarianceTolerance)
+            await notifier.NotifyAsync(currentUser.TenantId, Domain.Integrations.NotificationType.ShiftVariance, shift.BranchId,
+                $"Cash variance {shift.Variance:+0.00;-0.00} EGP at shift close", $"{currentUser.UserName}: expected {shift.ExpectedCash:0.00}, " +
+                $"counted {shift.CountedCash:0.00}. {c.Note}".Trim(), shift.Id, ct: ct);
+        await webhooks.PublishAsync(currentUser.TenantId, Domain.Integrations.WebhookEvents.ShiftClosed, new
+        {
+            shiftId = shift.Id, shift.BranchId, shift.ExpectedCash, shift.CountedCash, shift.Variance, closedAtUtc = clock.UtcNow
+        }, ct);
 
         return shift.ToSummary(totals);
     }

@@ -31,6 +31,42 @@ public static class Permissions
     public const string SubscriptionManage = "subscription.manage";
     public const string BranchesManage = "branches.manage";
     public const string AuditView = "audit.view";
+    public const string ControlledView = "controlled.view";      // CTL-07: read and print the register
+    public const string TransfersRequest = "transfers.request";  // US-MBR-2: ask for stock
+    public const string TransfersApprove = "transfers.approve";  // MBR-03 approve, MBR-04 direct transfers (HQ)
+    public const string TransfersShip = "transfers.ship";        // MBR-03 pick and ship at the source
+    public const string TransfersReceive = "transfers.receive";  // MBR-03 receive at the destination
+    public const string BranchReports = "reports.branches";      // MBR-05/06/08: cross-branch views
+    public const string InsuranceManage = "insurance.manage";    // INS-01: insurers, plans, formularies
+    public const string InsuranceCards = "insurance.cards";      // INS-02/04: cards and pre-approvals at the counter
+    public const string InsuranceClaims = "insurance.claims";    // INS-07/08/09: claims, payments, reports
+    public const string CustomersView = "customers.view";        // US-CRM-1, CRM-03: find a customer, points, history
+    public const string CustomersManage = "customers.manage";    // CRM-01/02: profile and consents
+    public const string CustomersHealth = "customers.health";    // BR-CRM-2: allergies, conditions, refill reminders
+    public const string LoyaltyManage = "loyalty.manage";        // CRM-04: programme settings, point adjustments
+    public const string CreditManage = "credit.manage";          // CRM-06: limits and adjustments
+    public const string CreditCollect = "credit.collect";        // CRM-06: take a payment towards a balance
+    public const string CampaignsManage = "campaigns.manage";    // CRM-07: segments and campaigns
+    public const string PrivacyRequests = "privacy.requests";    // CRM-08: export or anonymise a customer
+    public const string OnlineOrders = "online.orders";          // ONL-04/05: inbox, quote, confirm, prepare, dispatch
+    public const string DeliveryZones = "online.zones";          // ONL-06: zones, fees, minimum, time
+    public const string OnlineDeliver = "online.deliver";        // ONL-07/08: the driver's deliveries and cash
+    public const string OnlineRefunds = "online.refunds";        // BR-ONL-2: record refunds made outside the gateway
+    public const string HospitalAdmissions = "hospital.admissions"; // HSP-01: wards, beds, admit, transfer, discharge
+    public const string HospitalOrders = "hospital.orders";      // HSP-02: enter medication orders
+    public const string HospitalVerify = "hospital.verify";      // HSP-03: verify or reject orders (pharmacist)
+    public const string HospitalDispense = "hospital.dispense";  // HSP-04/07: carts, STAT and PRN doses, returns
+    public const string HospitalMar = "hospital.mar";            // HSP-06: record doses given, held or refused
+    public const string HospitalBilling = "hospital.billing";    // HSP-08: the patient's medicine bill
+    public const string ReportsDashboard = "reports.dashboard";  // REP-01/02: the owner's dashboard
+    public const string ReportsSales = "reports.sales";          // REP-03: sales, takings, returns, discounts
+    public const string ReportsInventory = "reports.inventory";  // REP-04: stock value, expiry, dead and slow stock, adjustments
+    public const string ReportsPurchasing = "reports.purchasing"; // REP-05: purchases, price changes, bonus, supplier ageing
+    public const string ReportsSchedule = "reports.schedule";    // REP-08: reports sent on a schedule
+    public const string AiForecast = "ai.forecast";              // AI-01/04/05: forecasts, ABC/XYZ, dead and slow stock
+    public const string AiSuggestions = "ai.suggestions";        // AI-03/06: decide reorder suggestions
+    public const string IntegrationsManage = "integrations.manage"; // INT-09/11: providers, API clients, webhooks, health
+    public const string DataImport = "data.import";              // INT-10: the Excel import wizard
 }
 
 #endregion

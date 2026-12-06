@@ -12,13 +12,14 @@ namespace RxSuite.Infrastructure;
 /// </summary>
 public static class DependencyInjection
 {
-    public static IServiceCollection AddInfrastructure(this IServiceCollection services, string connectionString)
+    public static IServiceCollection AddInfrastructure(this IServiceCollection services, string connectionString,
+        PrescriptionImageOptions? prescriptionImages = null)
     {
         if (string.IsNullOrWhiteSpace(connectionString))
             throw new ArgumentException("The database connection string is missing.", nameof(connectionString));
 
         AddPersistence(services, connectionString);
-        AddServices(services);
+        AddServices(services, prescriptionImages ?? new PrescriptionImageOptions());
         return services;
     }
 
@@ -46,17 +47,53 @@ public static class DependencyInjection
         services.AddScoped<IShiftRepository, ShiftRepository>();
         services.AddScoped<ISaleRepository, SaleRepository>();
         services.AddScoped<IEtaDocumentRepository, EtaDocumentRepository>();
+        services.AddScoped<IDrugRepository, DrugRepository>();
+        services.AddScoped<IPatientRepository, PatientRepository>();
+        services.AddScoped<IPrescriberRepository, PrescriberRepository>();
+        services.AddScoped<IPrescriptionRepository, PrescriptionRepository>();
+        services.AddScoped<IDispenseRepository, DispenseRepository>();
+        services.AddScoped<IControlledRegisterRepository, ControlledRegisterRepository>();
+        services.AddScoped<ITransferRepository, TransferRepository>();
+        services.AddScoped<IBranchItemSettingRepository, BranchItemSettingRepository>();
+        services.AddScoped<IBranchReportRepository, BranchReportRepository>();
+        services.AddScoped<IInsuranceRepository, InsuranceRepository>();
+        services.AddScoped<IClaimRepository, ClaimRepository>();
+        services.AddScoped<ICustomerRepository, CustomerRepository>();
+        services.AddScoped<ILoyaltyRepository, LoyaltyRepository>();
+        services.AddScoped<ICreditRepository, CreditRepository>();
+        services.AddScoped<IMessagingRepository, MessagingRepository>();
+        services.AddScoped<IDeliveryZoneRepository, DeliveryZoneRepository>();
+        services.AddScoped<IOnlineOrderRepository, OnlineOrderRepository>();
+        services.AddScoped<IHospitalRepository, HospitalRepository>();
+        services.AddScoped<IReportRepository, ReportRepository>();
+        services.AddScoped<IReportScheduleRepository, ReportScheduleRepository>();
+        services.AddScoped<IForecastRepository, ForecastRepository>();
+        services.AddScoped<INotificationRepository, NotificationRepository>();
+        services.AddScoped<IIntegrationRepository, IntegrationRepository>();
+        services.AddScoped<IApiClientRepository, ApiClientRepository>();
+        services.AddScoped<IWebhookRepository, WebhookRepository>();
+        services.AddScoped<IPublicApiRepository, PublicApiRepository>();
+        services.AddScoped<IImportRepository, ImportRepository>();
+        services.AddDataProtection();
+        services.AddSingleton<ISecretProtector, SecretProtector>();
+        services.AddSingleton<IWebhookSender, WebhookSender>();
+        services.AddSingleton<IImportFileReader, ImportFileReader>();
+        services.AddSingleton<IReportFileWriter, ReportFileWriter>();
     }
 
     #endregion
 
     #region Services
 
-    private static void AddServices(IServiceCollection services)
+    private static void AddServices(IServiceCollection services, PrescriptionImageOptions prescriptionImages)
     {
         services.AddSingleton<IClock, SystemClock>();
         services.AddSingleton<ISecretHasher, SecretHasher>();
         services.AddSingleton<IEtaGateway, UnconfiguredEtaGateway>();
+        services.AddSingleton<IInsuranceEligibilityGateway, UnconfiguredInsuranceEligibilityGateway>();
+        services.AddSingleton<IMessageGateway, UnconfiguredMessageGateway>();
+        services.AddSingleton<IOnlinePaymentGateway, UnconfiguredOnlinePaymentGateway>();
+        services.AddSingleton<IPrescriptionImageStore>(new EncryptedFilePrescriptionImageStore(prescriptionImages));
     }
 
     #endregion

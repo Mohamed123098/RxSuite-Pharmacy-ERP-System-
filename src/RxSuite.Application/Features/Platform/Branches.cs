@@ -28,12 +28,11 @@ internal sealed class AddBranchHandler(IPlatformRepository platform, ICurrentUse
         var subscription = await platform.GetSubscriptionAsync(currentUser.TenantId, ct);
         if (subscription is null) return Errors.SubscriptionNotFound;
 
-        // BR-SUB-2: only selling branches count against the plan; warehouses are free.
-        if (c.Type == BranchType.Branch)
+        // BR-SUB-2: only dispensing branches (selling and hospital) count against the plan; warehouses are free.
+        if (c.Type != BranchType.Warehouse)
         {
             var limit = subscription.MaxBranches(rules.Subscription);
-            var used = (await platform.GetBranchesAsync(currentUser.TenantId, ct))
-                .Count(b => b is { IsActive: true, Type: BranchType.Branch });
+            var used = (await platform.GetBranchesAsync(currentUser.TenantId, ct)).Count(b => b.CountsAgainstPlan);
 
             if (used >= limit) return Errors.PlanLimit("branch(es)", limit);
         }

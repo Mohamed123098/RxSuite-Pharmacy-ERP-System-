@@ -1,0 +1,107 @@
+# Builds RxSuite on the real .NET 11 SDK and NuGet packages, runs the behaviour checks, creates the
+# database on SQL Server 2022 from the scripts, starts the API against it and runs the smoke test,
+# and builds the React template.
+name: CI
+
+on:
+  push:
+    branches: [main, "feature/**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+jobs:
+  backend:
+    name: Build and behaviour checks (.NET 11)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "11.0.x"
+      - name: Restore
+        run: |
+          dotnet restore src/RxSuite.Api/RxSuite.Api.csproj
+          dotnet restore tests/RxSuite.BehaviourChecks/RxSuite.BehaviourChecks.csproj
+      - name: Build (warnings are errors)
+        run: |
+          dotnet build src/RxSuite.Api/RxSuite.Api.csproj -c Release --no-restore
+          dotnet build tests/RxSuite.BehaviourChecks/RxSuite.BehaviourChecks.csproj -c Release --no-restore
+      - name: Behaviour checks
+        run: dotnet run --project tests/RxSuite.BehaviourChecks -c Release --no-build
+
+  database:
+    name: SQL Server 2022 + API smoke test
+    runs-on: ubuntu-24.04
+    services:
+      mssql:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: "Y"
+          MSSQL_SA_PASSWORD: "RxSuite_CI_only_1"   # a throwaway container that lives for this job only
+        ports:
+          - 1433:1433
+        options: >-
+          --health-cmd "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P RxSuite_CI_only_1 -Q 'SELECT 1' -b"
+          --health-interval 10s --health-timeout 5s --health-retries 20
+    env:
+      SA_PASSWORD: "RxSuite_CI_only_1"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create the database from the scripts
+        run: |
+          docker cp database ${{ job.services.mssql.id }}:/tmp/database
+          docker cp scripts/db/deploy.sh ${{ job.services.mssql.id }}:/tmp/deploy.sh
+          docker exec -e SQLCMD="/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P $SA_PASSWORD -C" \
+            ${{ job.services.mssql.id }} bash /tmp/deploy.sh RxSuite /tmp/database
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "11.0.x"
+      - name: Build the API
+        run: dotnet build src/RxSuite.Api/RxSuite.Api.csproj -c Release
+      - name: Start the API on the database
+        run: |
+          export PrescriptionImages__Key=$(openssl rand -base64 32)   # 32 random bytes, new each run
+          nohup dotnet run --project src/RxSuite.Api -c Release --no-build --no-launch-profile > api.log 2>&1 &
+          for i in $(seq 1 60); do curl -sf http://localhost:5080/api/public/plans > /dev/null && break; sleep 2; done
+          curl -sf http://localhost:5080/api/public/plans > /dev/null || { cat api.log; exit 1; }
+        env:
+          ASPNETCORE_URLS: http://localhost:5080
+          ASPNETCORE_ENVIRONMENT: Development
+          ConnectionStrings__Default: "Server=localhost,1433;Database=RxSuite;User Id=sa;Password=${{ env.SA_PASSWORD }};TrustServerCertificate=True;"
+      - name: Smoke test
+        run: HOST=http://localhost:5080 bash scripts/ci/smoke.sh
+      - name: Background jobs ran without errors
+        if: always()
+        run: |
+          sleep 5
+          if grep -nE "Background job .* failed|Unhandled exception" -A12 api.log; then exit 1; fi
+      - name: API log
+        if: always()
+        run: cat api.log
+
+  frontend:
+    name: React template build
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: src/RxSuite.Web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: src/RxSuite.Web/package-lock.json
+      - run: npm ci
+      - run: npm run build

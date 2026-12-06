@@ -67,3 +67,90 @@ public interface IEtaGateway
 }
 
 #endregion
+
+#region Prescription images (RX-05, BR-RX-3)
+
+/// <summary>
+/// ADAPTER port for storing prescription images. BR-RX-3: images are health data, so the store
+/// keeps them encrypted; reading one is logged by the use case that asks for it.
+/// </summary>
+public interface IPrescriptionImageStore
+{
+    /// <summary>Encrypts and stores the image, and returns the key to find it again.</summary>
+    Task<string> SaveAsync(int tenantId, byte[] content, CancellationToken cancellationToken);
+
+    /// <summary>Reads and decrypts an image of the tenant.</summary>
+    Task<byte[]> ReadAsync(int tenantId, string storageKey, CancellationToken cancellationToken);
+
+    /// <summary>CRM-08: removes a stored document for good. A key that is already gone is not an error.</summary>
+    Task DeleteAsync(int tenantId, string storageKey, CancellationToken cancellationToken);
+}
+
+#endregion
+
+#region Insurer eligibility (INS-03)
+
+/// <summary>What an insurer's eligibility API answered. Checked is false when there is no API for it.</summary>
+public sealed record EligibilityResult(bool Checked, bool Eligible, string? Reference, string? Message);
+
+/// <summary>ADAPTER port for insurers' eligibility APIs. Without one, the cashier confirms by phone (INS-03).</summary>
+public interface IInsuranceEligibilityGateway
+{
+    Task<EligibilityResult> CheckAsync(string insurerCode, string memberId, CancellationToken cancellationToken);
+}
+
+#endregion
+
+#region Online payments (BRD 8.12, Paymob)
+
+public sealed record PaymentLinkResult(bool Configured, string? Url = null, string? Reference = null);
+
+public enum RefundOutcome { Refunded, Failed, NotConfigured }
+
+public sealed record RefundResult(RefundOutcome Outcome, string? Reference = null, string? Error = null);
+
+/// <summary>PORT to the online payment provider (Paymob): payment links and refunds to the original method.</summary>
+public interface IOnlinePaymentGateway
+{
+    Task<PaymentLinkResult> CreateLinkAsync(int tenantId, long orderId, decimal amount, string? mobile, CancellationToken ct);
+
+    /// <summary>BR-ONL-2: back to the card or wallet that paid.</summary>
+    Task<RefundResult> RefundAsync(int tenantId, string paymentReference, decimal amount, CancellationToken ct);
+}
+
+#endregion
+
+#region Customer messages (CRM-05, CRM-07)
+
+public enum MessageOutcome { Sent, Failed, NotConfigured }
+
+public sealed record MessageSendResult(MessageOutcome Outcome, string? ProviderMessageId = null, string? Error = null);
+
+/// <summary>PORT to a WhatsApp Business or SMS provider. One adapter per provider.</summary>
+public interface IMessageGateway
+{
+    /// <param name="template">INT-02: the approved WhatsApp template (ignored by SMS); the body is its rendered text.</param>
+    Task<MessageSendResult> SendAsync(RxSuite.Domain.Customers.MessageChannel channel, string mobile, string body, string template, CancellationToken ct);
+}
+
+/// <summary>PORT. Encrypts the secrets the application must read back later (provider credentials, webhook signing secrets).</summary>
+public interface ISecretProtector
+{
+    string Protect(string plain);
+    string Unprotect(string protectedText);
+}
+
+/// <summary>PORT. Posts one signed webhook event to a customer's address (INT-09).</summary>
+public interface IWebhookSender
+{
+    Task<RxSuite.Application.Features.Integrations.WebhookSendResult> SendAsync(string url, string eventName, string payload, string signature,
+        long deliveryId, CancellationToken ct);
+}
+
+/// <summary>PORT. Reads the first sheet of an Excel workbook (.xlsx) or a CSV into named columns (INT-10).</summary>
+public interface IImportFileReader
+{
+    RxSuite.Application.Features.Integrations.ImportSheet Read(byte[] content, string fileName);
+}
+
+#endregion

@@ -77,8 +77,8 @@ internal sealed class ResubmitEtaDocumentHandler(IEtaDocumentRepository document
 [NoUserRequired]
 public sealed record SubmitQueuedEtaDocumentsCommand(int BatchSize = 50) : ICommand<int>;
 
-internal sealed class SubmitQueuedEtaDocumentsHandler(IEtaDocumentRepository documents, IEtaGateway gateway, IClock clock)
-    : IRequestHandler<SubmitQueuedEtaDocumentsCommand, int>
+internal sealed class SubmitQueuedEtaDocumentsHandler(IEtaDocumentRepository documents, IEtaGateway gateway, IClock clock,
+    Integrations.INotifier notifier, Integrations.IIntegrationHealth health) : IRequestHandler<SubmitQueuedEtaDocumentsCommand, int>
 {
     public async Task<Result<int>> HandleAsync(SubmitQueuedEtaDocumentsCommand c, CancellationToken ct)
     {
@@ -97,6 +97,9 @@ internal sealed class SubmitQueuedEtaDocumentsHandler(IEtaDocumentRepository doc
                 case EtaOutcome.Rejected:
                     document.MarkInvalid(result.Errors ?? "Rejected by ETA.", clock.UtcNow);
                     answered++;
+                    // INT-01: someone has to correct and resend it.
+                    await notifier.NotifyAsync(document.TenantId, Domain.Integrations.NotificationType.EtaRejected, document.BranchId,
+                        $"e-Receipt {document.Id} rejected by the ETA", document.Errors ?? string.Empty, document.Id, ct: ct);
                     break;
                 default:
                     document.RegisterFailedAttempt();   // stays queued; retried on the next run (ACC-07)
@@ -104,6 +107,9 @@ internal sealed class SubmitQueuedEtaDocumentsHandler(IEtaDocumentRepository doc
             }
 
             await documents.UpdateAsync(document, ct);
+            // INT-11: a rejection is an answer (the service works); only no answer counts as a failure.
+            await health.RecordAsync(document.TenantId, Domain.Integrations.IntegrationType.Eta, result.Outcome != EtaOutcome.Unavailable,
+                result.Outcome == EtaOutcome.Unavailable ? result.Errors ?? "No answer from the ETA" : null, ct);
         }
 
         return answered;

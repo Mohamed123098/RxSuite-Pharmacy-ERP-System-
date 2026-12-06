@@ -21,7 +21,8 @@ internal sealed class ItemRepository(IDbSession session, ICurrentUser currentUse
         {
             i.Code, i.NameEn, i.NameAr, i.ScientificName, i.Strength, i.DosageForm, i.StripsPerBox,
             i.UnitsPerStrip, i.OfficialPrice, i.SellingPrice, i.VatRate, i.EtaItemCode, i.IsRxOnly,
-            i.IsControlled, i.ReorderLevel, BarcodesJson = Json(barcodes)
+            ControlSchedule = (byte)i.ControlSchedule, i.DrugId, i.ControlledLimitPerPrescription,
+            i.ControlledLimitPerPatient, i.ReorderLevel, BarcodesJson = Json(barcodes)
         }), ct);
 
         i.AssignId(id);
@@ -78,7 +79,25 @@ internal sealed class StockRepository(IDbSession session, ICurrentUser currentUs
         ExecuteScalarAsync<int>("dbo.usp_Batch_Receive", ScopedWithUser(new
         {
             BranchId = branchId, ItemId = itemId, BatchNumber = batchNumber, ExpiryDate = expiryDate,
-            Quantity = quantity, UnitCost = unitCost, GoodsReceiptId = goodsReceiptId
+            Quantity = quantity, UnitCost = unitCost, DocumentId = goodsReceiptId
+        }), ct);
+
+    /// <summary>INT-10: same procedure, recorded on the stock card as opening stock from an import.</summary>
+    public Task<int> ReceiveOpeningStockAsync(int branchId, int itemId, string batchNumber, DateOnly expiryDate, int quantity, decimal unitCost,
+        int importJobId, CancellationToken ct) =>
+        ExecuteScalarAsync<int>("dbo.usp_Batch_Receive", ScopedWithUser(new
+        {
+            BranchId = branchId, ItemId = itemId, BatchNumber = batchNumber, ExpiryDate = expiryDate, Quantity = quantity, UnitCost = unitCost,
+            DocumentId = importJobId, MovementType = (byte)11, DocumentType = "Import"
+        }), ct);
+
+    /// <summary>BR-MBR-2: same procedure, recorded on the stock card as a transfer in.</summary>
+    public Task<int> ReceiveTransferBatchAsync(int branchId, int itemId, string batchNumber, DateOnly expiryDate, int quantity,
+        decimal unitCost, int transferId, CancellationToken ct) =>
+        ExecuteScalarAsync<int>("dbo.usp_Batch_Receive", ScopedWithUser(new
+        {
+            BranchId = branchId, ItemId = itemId, BatchNumber = batchNumber, ExpiryDate = expiryDate, Quantity = quantity,
+            UnitCost = unitCost, DocumentId = transferId, MovementType = (byte)MovementType.TransferIn, DocumentType = "Transfer"
         }), ct);
 
     public Task<int> RecallBatchAsync(int itemId, string batchNumber, CancellationToken ct) =>

@@ -44,7 +44,7 @@ public sealed record SaleReturnDto(long Id, long SaleId, decimal RefundTotal, Re
 
 internal sealed class ReturnSaleHandler(
     ISaleRepository sales, IShiftRepository shifts, IStockRepository stock, IEtaDocumentRepository etaDocuments,
-    IAuditTrail audit, ICurrentUser currentUser, IClock clock, BusinessRules rules)
+    IItemRepository items, IClaimRepository claims, ICustomerAtTill customerAtTill, IAuditTrail audit, ICurrentUser currentUser, IClock clock, BusinessRules rules)
     : IRequestHandler<ReturnSaleCommand, SaleReturnDto>
 {
     public async Task<Result<SaleReturnDto>> HandleAsync(ReturnSaleCommand c, CancellationToken ct)
@@ -56,6 +56,17 @@ internal sealed class ReturnSaleHandler(
         var sale = await sales.GetByIdAsync(c.SaleId, ct);
         if (sale is null) return Errors.NotFound("Sale", c.SaleId);
         if (!currentUser.CanAccessBranch(sale.BranchId)) return Errors.BranchNotAllowed;
+
+        // Controlled medicines do not come back over the counter: the register would need a patient
+        // return entry that the BRD does not define. A pharmacist records them with a stock adjustment.
+        var returnedItemIds = sale.Lines.Where(l => c.Lines.Any(r => r.LineNumber == l.LineNumber)).Select(l => l.ItemId).Distinct();
+        if ((await items.GetByIdsAsync(returnedItemIds, ct)).Any(i => i.IsControlled)) return Errors.ControlledReturn;
+
+        // An insured receipt is part of a claim to the insurer; refunding it at the counter would break the split.
+        if (await claims.GetBySaleIdAsync(sale.Id, ct) is not null) return Errors.InsuredReturn;
+
+        // BRD 8.11: what points or the account paid goes back to the account, not out of the drawer.
+        if (customerAtTill.CheckReturn(sale, c.RefundMethod) is { } accountError) return accountError;
 
         // The refund leaves the drawer of the cashier's open shift.
         var shift = await shifts.GetOpenAsync(sale.BranchId, currentUser.UserId, ct);
@@ -69,6 +80,9 @@ internal sealed class ReturnSaleHandler(
         await sales.AddReturnAsync(saleReturn, ct);
 
         if (!await stock.ApplyMovementsAsync(sale.BranchId, saleReturn.StockMovements(), ct)) return Errors.StockChanged;
+
+        // CRM-04 / CRM-06: points earned by the returned part are taken back; store credit goes to the account.
+        await customerAtTill.RecordReturnAsync(sale, saleReturn, ct);
 
         // ACC-06 / AC-ACC-2: the return document references the original document.
         var original = await etaDocuments.GetBySaleIdAsync(sale.Id, ct);

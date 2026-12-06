@@ -10,7 +10,15 @@ namespace RxSuite.Domain.Inventory;
 public enum BatchStatus : byte { Available = 1, Quarantine = 2, Recalled = 3 }
 
 /// <summary>INV-12: the kinds of entry on a stock card.</summary>
-public enum MovementType : byte { Purchase = 1, Sale = 2, SaleReturn = 3, Adjustment = 4 }
+public enum MovementType : byte
+{
+    Purchase = 1, Sale = 2, SaleReturn = 3, Adjustment = 4, TransferOut = 5, TransferIn = 6,
+    OrderReservation = 7,  // BR-ONL-3: set aside for a confirmed online order
+    OrderRelease = 8,      // put back when the order is cancelled
+    WardIssue = 9,         // HSP-04: unit doses sent to a ward
+    WardReturn = 10,       // HSP-07: unused doses back from the ward
+    OpeningStock = 11      // INT-10: stock brought in by the import wizard when going live
+}
 
 /// <summary>INV-09: reason codes for a stock adjustment.</summary>
 public enum AdjustmentReason : byte { Damage = 1, Theft = 2, Expiry = 3, Sample = 4, InternalUse = 5, Correction = 6 }

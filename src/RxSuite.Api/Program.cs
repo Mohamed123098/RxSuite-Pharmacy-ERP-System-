@@ -7,6 +7,7 @@ using RxSuite.Application;
 using RxSuite.Application.Abstractions;
 using RxSuite.Domain.Rules;
 using RxSuite.Infrastructure;
+using RxSuite.Infrastructure.Services;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -25,6 +26,7 @@ const string WebClientPolicy = "WebClient";
 var allowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [];
 builder.Services.AddCors(options => options.AddPolicy(WebClientPolicy, policy =>
     policy.WithOrigins(allowedOrigins).AllowAnyHeader().AllowAnyMethod()));
+builder.Services.AddPublicRateLimits();   // the shop and tracking pages (BRD 8.12)
 
 #endregion
 
@@ -57,7 +59,8 @@ builder.Services.AddSingleton(provider => provider.GetRequiredService<IOptions<B
 builder.Services.AddApplication();
 builder.Services.AddInfrastructure(
     builder.Configuration.GetConnectionString("Default")
-    ?? throw new InvalidOperationException("Connection string 'Default' is not configured."));
+    ?? throw new InvalidOperationException("Connection string 'Default' is not configured."),
+    builder.Configuration.GetSection(PrescriptionImageOptions.SectionName).Get<PrescriptionImageOptions>());
 
 #endregion
 
@@ -65,7 +68,8 @@ builder.Services.AddInfrastructure(
 
 if (builder.Configuration.GetValue("Jobs:Enabled", true))
 {
-    builder.Services.AddHostedService<NightlyJobsService>();     // subscriptions + expired batches
+    builder.Services.AddHostedService<NightlyJobsService>();     // subscriptions, expired batches, expired points
+    builder.Services.AddHostedService<CustomerMessagingService>(); // refill reminders, report schedules, the WhatsApp/SMS queue
     builder.Services.AddHostedService<EtaSubmissionService>();   // ETA document queue
 }
 
@@ -83,6 +87,7 @@ if (app.Environment.IsDevelopment())
 app.UseHttpsRedirection();
 app.UseCors(WebClientPolicy);
 app.UseAuthentication();
+app.UseRateLimiter();   // after authentication: the public API is limited per tenant (BR-INT-2)
 app.UseAuthorization();
 app.MapControllers();
 
