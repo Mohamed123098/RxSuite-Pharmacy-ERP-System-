@@ -130,17 +130,28 @@ for path in \
   "/api/customers/credit-balances" "/api/loyalty/program" "/api/refill-reminders?from=$TODAY&to=$TODAY" "/api/campaigns" \
   "/api/online-orders" "/api/delivery-zones" "/api/hospital/wards?branchId=$B" "/api/hospital/orders/verification-queue?branchId=$B" \
   "/api/reports" "/api/reports/dashboard?branchId=$B" "/api/reports/dashboard" "/api/reports/schedules" \
-  "/api/branches/$B/reorder-suggestions?lang=ar" "/api/branches/$B/forecast/analysis" "/api/branches/$B/forecast/items/$ITEM" \
-  "/api/notifications/log?from=$MONTH_AGO&to=$TODAY" "/api/integrations/api-clients" "/api/integrations/webhooks" \
+  "/api/branches/$B/reorder-suggestions?lang=ar" "/api/branches/$B/forecast/analysis" "/api/notifications/log?from=$MONTH_AGO&to=$TODAY" "/api/integrations/api-clients" "/api/integrations/webhooks" \
   "/api/integrations/webhooks/deliveries" "/api/imports" "/api/sales/$SALE/labels"; do
   call "GET $path" ok GET "$path"
 done
-call "run forecast" ok POST "/api/branches/$B/forecast/run?horizonWeeks=4"
+call "run forecast" 2xx POST "/api/branches/$B/forecast/run?horizonWeeks=4"
+call "forecast of one item" ok GET "/api/branches/$B/forecast/items/$ITEM"
 for code in sales payments returns discounts stock-on-hand expiry dead-stock slow-movers adjustments purchases price-changes \
   bonus supplier-ageing insurance-claims insurance-ageing credit-balances controlled-register controlled-monthly branch-performance eta-documents; do
   call "report $code" ok GET "/api/reports/$code?from=$MONTH_AGO&to=$TODAY&branchId=$B"
 done
 call "report export (xlsx)" ok GET "/api/reports/sales/export?from=$MONTH_AGO&to=$TODAY&format=Xlsx&lang=ar"
+
+# Clinical screens belong to the licensed pharmacist, not the owner.
+TOKEN=""
+call "login as the pharmacist" 2xx POST /api/auth/login "{ \"login\": \"ph$STAMP@example.com\", \"password\": \"pass1234\" }"
+TOKEN=$(echo "$OUT" | jq -r '.accessToken // empty')
+call "create patient with an allergy" 2xx POST /api/patients '{ "fullName": "Mona Ali", "nationalId": "29001011234567", "mobile": "01011111111",
+  "birthDate": "1990-01-01", "allergies": [ { "allergenCode": "PENICILLINS", "note": "rash" } ] }'
+call "create prescriber" 2xx POST /api/prescribers '{ "fullName": "Dr Hany", "specialty": "GP", "licenceNumber": "LIC-77", "clinic": "Al Nour Clinic" }'
+for path in "/api/patients?term=mona" "/api/prescribers?term=hany" "/api/prescriptions/open" "/api/sales/$SALE/labels" "/api/controlled-register/status?branchId=$B"; do
+  call "GET $path (pharmacist)" ok GET "$path"
+done
 #endregion
 
 echo
