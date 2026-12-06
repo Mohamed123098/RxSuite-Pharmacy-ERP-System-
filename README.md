@@ -6,7 +6,7 @@
   <img alt=".NET 11" src="https://img.shields.io/badge/.NET-11-512BD4?style=for-the-badge&logo=dotnet&logoColor=white">
   <img alt="C#" src="https://img.shields.io/badge/C%23-ASP.NET%20Core-239120?style=for-the-badge&logo=csharp&logoColor=white">
   <img alt="Dapper" src="https://img.shields.io/badge/Dapper-stored%20procedures%20only-0E7C73?style=for-the-badge">
-  <img alt="SQL Server" src="https://img.shields.io/badge/SQL%20Server-97%20tables%20%C2%B7%20265%20procs-CC2927?style=for-the-badge">
+  <img alt="SQL Server" src="https://img.shields.io/badge/SQL%20Server-97%20tables%20%C2%B7%20268%20procs-CC2927?style=for-the-badge">
   <img alt="React" src="https://img.shields.io/badge/React-TypeScript%20%2B%20Vite-61DAFB?style=for-the-badge&logo=react&logoColor=black">
 </p>
 
@@ -44,7 +44,8 @@ This build is the **core slice** the BRD's delivery plan puts first (months 1-6)
 **multi-branch transfers with HQ views (8.8)**, **insurance with monthly claims (8.10)**, **customers, loyalty
 and credit accounts (8.11)**, **online orders with delivery (8.12)**, the **hospital inpatient pharmacy
 (8.13)**, **reports with the owner's dashboard (8.14)**, **AI demand forecasting with reorder suggestions
-(8.15)** and **notifications, a public API, webhooks and Excel imports (8.16)**. The section
+(8.15)** and **notifications, a public API, webhooks and Excel imports (8.16)**, with working adapters for
+**WhatsApp (Meta Cloud API)** and **SMS (SMS Misr)**. The section
 [BRD coverage](#-brd-coverage) lists exactly what is built, what is partial and what is not started.
 
 <table>
@@ -71,7 +72,7 @@ and credit accounts (8.11)**, **online orders with delivery (8.12)**, the **hosp
 | | |
 |---|---|
 | 🧱 **Stack** | .NET 11, ASP.NET Core Web API, SQL Server |
-| 🗄️ **Data access** | Dapper with **stored procedures only**: 265 procedures, no SQL text in C# |
+| 🗄️ **Data access** | Dapper with **stored procedures only**: 268 procedures, no SQL text in C# |
 | 🏗️ **Design** | Clean Architecture, SOLID, twelve named design patterns |
 | 🏬 **Tenancy** | Every table carries `TenantId`; the repositories add it to every call |
 | 📝 **Code style** | Named `#region` blocks, XML summaries, comments that cite the BRD rule |
@@ -87,7 +88,7 @@ flowchart LR
     INF["🔌 RxSuite.Infrastructure<br/>Dapper repositories · unit of work"]:::infra
     APP["⚙️ RxSuite.Application<br/>use cases · pipeline · interfaces"]:::app
     DOM["💎 RxSuite.Domain<br/>entities · rules · FEFO · ETA states"]:::domain
-    DB[("🗄️ SQL Server<br/>97 tables · 265 procedures")]:::db
+    DB[("🗄️ SQL Server<br/>97 tables · 268 procedures")]:::db
 
     WEB -. "/api" .-> API
     API --> INF
@@ -538,8 +539,11 @@ flowchart LR
     N --> P{"Each user's channels<br/>(US-INT-1)"}
     P -->|in app| BELL["🔔 Bell"]
     P -->|WhatsApp · SMS| Q[("📨 Message queue")]
-    Q -->|WhatsApp fails| SMS["📱 SMS fallback (INT-03)"]
-    Q --> LOG["🧾 Delivery log (BR-INT-1)"]
+    Q -->|"template + values (INT-02)"| META["💬 Meta Cloud API"]
+    Q -->|plain text| SMS["📱 SMS Misr (INT-03)"]
+    META -.->|refused or undeliverable| SMS
+    META -->|"signed webhook:<br/>delivered · read · failed"| LOG["🧾 Delivery log (BR-INT-1)"]
+    META -->|customer's message or photo| ORD["🛒 Online order (ONL-03)"]
     Events --> W["🪝 Webhooks<br/>HMAC-signed · retried"]
     W --> HM["🩺 Health monitor (INT-11)"]
     Q --> HM
@@ -599,7 +603,7 @@ flowchart LR
 | 🧾 Unit of Work | `Infrastructure/Persistence/Connection/DbSession.cs` | All procedures of a command share one transaction |
 | 📐 Template | `StoredProcedureRepository`, `PeriodicJob` | One way to call a procedure; one loop for background jobs |
 | 🏭 Factory | `SqlConnectionFactory` | One class knows the database vendor |
-| 🔌 Adapter | `CurrentUser`, `SecretHasher`, `UnconfiguredEtaGateway` | HTTP, hashing and ETA sit behind Application interfaces |
+| 🔌 Adapter | `CurrentUser`, `SecretHasher`, `WhatsAppCloudClient`, `SmsMisrClient`, `UnconfiguredEtaGateway` | HTTP, hashing, WhatsApp, SMS and ETA sit behind Application interfaces |
 | 🚦 State | `Domain/Tax/EtaDocument.cs` | Only the status arrows of BRD Figure 15 are allowed |
 | ✅ Result | `Domain/Common/Result.cs` | Expected failures without exceptions |
 | ⚙️ Options | `Domain/Rules/BusinessRules.cs`, `appsettings.json` | The BRD's numbers are configuration |
@@ -718,6 +722,26 @@ A use case lives in one file with the regions `Command`/`Query`, `Validator`, `H
 expired batches and expiry of points; ETA queue submission every 30 seconds; refill reminders and the
 WhatsApp/SMS queue every minute, followed by due webhooks; the nightly run ends with the low-stock and
 near-expiry alerts.
+
+---
+
+## 🔌 Outside services
+
+Every outside service sits behind an interface in the Application layer, so connecting one replaces a
+placeholder adapter and touches nothing else.
+
+| Service | BRD | Adapter | State |
+|---|---|---|---|
+| 💬 WhatsApp (Meta Cloud API) | INT-02, ONL-03 | `WhatsAppCloudClient`, `MetaWebhook` | 🟢 Written and checked; templates to register with Meta ([guide](docs/whatsapp-setup.md)) |
+| 📱 SMS (SMS Misr) | INT-03 | `SmsMisrClient` | 🟢 Written and checked; language codes to confirm with SMS Misr |
+| 🏛️ ETA e-invoices and e-receipts | 8.9 | `UnconfiguredEtaGateway` | ⚪ Placeholder: documents wait in the queue |
+| 💳 Paymob / Fawry | INT-04, BR-ONL-2 | `UnconfiguredOnlinePaymentGateway` | ⚪ Placeholder: no payment links, refunds by hand |
+| 🛡️ Insurers / TPAs | INS-03, INT-07 | `UnconfiguredInsuranceEligibilityGateway` | ⚪ Placeholder: eligibility entered by phone |
+| 🏥 HIS (HL7 / FHIR) | HSP-01, INT-08 | none | ⚪ Orders arrive through the API |
+| 🔔 Push and e-mail | INT-01 | none | ⚪ Users can choose them; the log shows "no provider" |
+
+"Written and checked" means the adapter is built to the provider's documented format and tested against a
+fake of it, in CI too; it has not yet sent a real message.
 
 ---
 
@@ -881,7 +905,7 @@ terminals), INT-06 (distributors), INT-07 (insurer/TPA connections), INT-08 (HL7
 
 1. **Selling prices include VAT**; the VAT part is taken out of the line total (`SaleLine.Create`).
 2. **Rx-only and controlled items** need a licensed pharmacist on the sale (the cashier, or another
-   user's PIN). The full prescription flow of BRD 8.6 is not built.
+   user's PIN), on top of the prescription rules of BRD 8.6 and 8.7.
 3. **Access tokens** are ASP.NET Core bearer tokens (8 hours, no refresh endpoint yet). They are
    protected with Data Protection keys: persist and share the key ring when running more than one
    instance. Switching to JWT only touches `Program.cs` and `AuthController`.
@@ -1030,7 +1054,7 @@ flowchart LR
 |---|---|
 | Build on .NET 11 | ✅ .NET 11 SDK with the real NuGet packages, no warnings |
 | Behaviour | ✅ 532 checks of the use cases and domain rules (`tests/RxSuite.BehaviourChecks`) |
-| SQL on a real server | ✅ SQL Server 2022: 97 tables, 265 procedures and 4 functions created, no procedure refers to a missing object |
+| SQL on a real server | ✅ SQL Server 2022: 97 tables, 268 procedures and 4 functions created, no procedure refers to a missing object |
 | End to end | ✅ The API on that database: the main path of a new pharmacy (sign-up, staff, item, receipt, shift, sale, return), the 8.16 path (alerts, API client, OAuth2 token, public API, webhook, import with an error file), Meta's signed WhatsApp webhook turning a customer's message into an order, a pharmacist's clinical screens, and every list and report answer without a server error |
 | Front end | ✅ The React template builds |
 
@@ -1039,8 +1063,9 @@ flowchart LR
 > (`Sales → Patients`), an aggregate SQL Server rejects in a forecasting procedure, and a NuGet package
 > that .NET 11 now ships with the platform. All three are fixed.
 >
-> Still to do before production: a load test, and the adapters for the outside services (ETA signing,
-> WhatsApp, SMS, Paymob/Fawry, insurers' APIs).
+> Still to do before production: a first real WhatsApp and SMS message once the templates are approved,
+> a load test, and the adapters still missing (ETA signing, Paymob/Fawry, insurers' APIs). See
+> [Outside services](#-outside-services).
 
 ---
 
