@@ -13,7 +13,15 @@ run() { echo "-> $1"; $SQLCMD -b -I -d "$DB" -i "$1"; }
 $SQLCMD -b -Q "IF DB_ID(N'$DB') IS NULL CREATE DATABASE [$DB];"
 run "$DIR/001_Schema.sql"
 run "$DIR/002_Seed.sql"
-for f in $(ls "$DIR"/StoredProcedures/*.sql | sort); do run "$f"; done
+# Procedure files do not depend on each other's success, so run them all and report every error at once.
+failed=0
+for f in $(ls "$DIR"/StoredProcedures/*.sql | sort); do
+  echo "-> $f"
+  out=$($SQLCMD -I -d "$DB" -i "$f" 2>&1) || failed=1
+  [[ -n "$out" ]] && echo "$out"
+  grep -qE "^Msg [0-9]+, Level (1[1-9]|2[0-5])" <<< "$out" && failed=1
+done
+[[ $failed -eq 0 ]] || { echo "Some stored procedures failed (see Msg lines above)."; exit 1; }
 
 # A procedure that names a table or a procedure that does not exist is created without complaint
 # (deferred name resolution) and fails only when called, so list any such reference now.

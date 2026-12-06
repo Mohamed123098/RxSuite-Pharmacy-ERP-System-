@@ -62,7 +62,7 @@ BEGIN
     OUTER APPLY (SELECT SUM(b.Quantity) AS OnHand, CAST(SUM(b.Quantity * b.UnitCost) AS DECIMAL(18,2)) AS Value
                  FROM dbo.Batches b
                  WHERE b.TenantId = i.TenantId AND b.BranchId = @BranchId AND b.ItemId = i.Id AND b.Status = 1 AND b.ExpiryDate >= @Today) st
-    OUTER APPLY (SELECT SUM((pl.QuantityBoxes - pl.ReceivedBoxes) * i.StripsPerBox * i.UnitsPerStrip) AS OnOrder
+    OUTER APPLY (SELECT SUM(pl.QuantityBoxes - pl.ReceivedBoxes) * i.StripsPerBox * i.UnitsPerStrip AS OnOrder   -- boxes on order, in units
                  FROM dbo.PurchaseOrderLines pl JOIN dbo.PurchaseOrders p ON p.Id = pl.PurchaseOrderId
                  WHERE p.TenantId = i.TenantId AND p.BranchId = @BranchId AND pl.ItemId = i.Id AND p.Status IN (2, 3, 4, 5)
                    AND pl.QuantityBoxes > pl.ReceivedBoxes) po
