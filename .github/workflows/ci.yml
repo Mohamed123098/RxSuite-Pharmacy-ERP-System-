@@ -86,6 +86,14 @@ jobs:
         env:
           META_APP_SECRET: ci-meta-app-secret
           META_VERIFY_TOKEN: ci-verify-token
+      - name: Postman collection against the API (every request, in order)
+        continue-on-error: true
+        run: |
+          npx --yes newman@6 run docs/postman/RxSuite.postman_collection.json -e docs/postman/RxSuite.postman_environment.json \
+            --env-var host=http://localhost:5080 --reporters cli,json --reporter-json-export newman.json \
+            --reporter-cli-no-assertions --reporter-cli-no-console --timeout-request 20000 > newman.txt || true
+          tail -40 newman.txt
+          node -e "const r=require('./newman.json').run;const by={};for(const e of r.executions){const c=e.response?e.response.code:'none';by[c]=(by[c]||0)+1;if(!e.response||e.response.code>=500)console.log('5xx',e.response&&e.response.code,e.request.method,e.request.url.path.join('/'),e.response&&e.response.stream?Buffer.from(e.response.stream.data).toString().slice(0,200):'')}console.log(JSON.stringify(by))"
       - name: Background jobs ran without errors
         if: always()
         run: |

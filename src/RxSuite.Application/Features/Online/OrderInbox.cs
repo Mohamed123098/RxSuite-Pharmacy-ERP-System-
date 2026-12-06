@@ -139,8 +139,8 @@ internal sealed class AssignOnlineOrderHandler(IOnlineOrderRepository orders, ID
 /// ONL-03: the pharmacy prices the order (the prescription photo read into lines) and the patient gets
 /// the quote, with a payment link when they pay online. Prescription items need a pharmacist (BR-ONL-1).
 /// </summary>
-[RequiresPermission(Permissions.OnlineOrders)]
 /// <param name="Payment">Changes how the customer pays (for example a WhatsApp order paying by link).</param>
+[RequiresPermission(Permissions.OnlineOrders)]
 public sealed record QuoteOnlineOrderCommand(long OrderId, IReadOnlyList<OrderLineRequest> Lines, OrderPaymentMethod? Payment = null)
     : ICommand<decimal>;
 
