@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Behaviour checks: every use case runs through the real dispatcher and pipeline
+    (validation, permissions, branch scope, transactions) against in-memory repositories.
+    Run with: dotnet run, project tests/RxSuite.BehaviourChecks. The exit code is the number of failures.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <!-- The fakes leave some members to be set by the code under test, and implement async interfaces synchronously. -->
+    <NoWarn>$(NoWarn);CS8618;CS1998</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="..\..\src\RxSuite.Application\RxSuite.Application.csproj" />
+    <ProjectReference Include="..\..\src\RxSuite.Infrastructure\RxSuite.Infrastructure.csproj" />
+  </ItemGroup>
+
+</Project>
