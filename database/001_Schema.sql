@@ -401,7 +401,7 @@ CREATE TABLE dbo.Sales
     VatTotal               DECIMAL(18,2)    NOT NULL,
     ChangeGiven            DECIMAL(18,2)    NOT NULL,
     SoldAtUtc              DATETIME2(0)     NOT NULL,
-    PatientId              INT              NULL CONSTRAINT FK_Sales_Patients REFERENCES dbo.Patients (Id)  -- CRM-03
+    PatientId              INT              NULL  -- CRM-03; FK_Sales_Patients is added after dbo.Patients below
 );
 -- BR-POS-5: the same offline sale can never be stored twice.
 CREATE UNIQUE INDEX UQ_Sales_OfflineId ON dbo.Sales (TenantId, OfflineId) WHERE OfflineId IS NOT NULL;
@@ -522,6 +522,8 @@ CREATE TABLE dbo.Patients
 CREATE UNIQUE INDEX UX_Patients_Mobile ON dbo.Patients (TenantId, Mobile) WHERE Mobile IS NOT NULL;
 CREATE INDEX IX_Patients_Name ON dbo.Patients (TenantId, FullName);
 CREATE UNIQUE INDEX UQ_Patients_NationalId ON dbo.Patients (TenantId, NationalId) WHERE NationalId IS NOT NULL;
+-- The sale's customer (CRM-03); dbo.Sales is created before dbo.Patients, so its key is added here.
+ALTER TABLE dbo.Sales ADD CONSTRAINT FK_Sales_Patients FOREIGN KEY (PatientId) REFERENCES dbo.Patients (Id);
 
 CREATE TABLE dbo.PatientAllergies
 (
