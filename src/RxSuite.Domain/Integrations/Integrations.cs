@@ -11,30 +11,44 @@ namespace RxSuite.Domain.Integrations;
 #region Message templates (INT-02)
 
 /// <summary>
-/// WhatsApp Business only lets a business start a conversation with a template the provider approved.
-/// Each kind of message maps to one template name, registered in Arabic and English with the provider;
-/// the rendered text also serves the SMS fallback (INT-03).
+/// WhatsApp Business only lets a business start a conversation with a template Meta approved. Each kind of
+/// message maps to one template, registered in Arabic ("ar") and English ("en") under the same name; the
+/// message carries the values of its numbered variables, and its rendered text serves the SMS fallback
+/// (INT-03). Meta's rules shape the wording: a variable may not start or end the body, so each one sits
+/// between fixed words.
 /// </summary>
 public static class WhatsAppTemplates
 {
     public const string Otp = "rx_otp";
-    public const string Receipt = "rx_receipt";
     public const string RefillReminder = "rx_refill_reminder";
     public const string Campaign = "rx_campaign";
     public const string OrderUpdate = "rx_order_update";
     public const string ReportSummary = "rx_report_summary";
     public const string StaffAlert = "rx_staff_alert";
 
-    /// <summary>The template names and their wording, Arabic and English, as registered with the provider.</summary>
-    public static readonly IReadOnlyList<(string Name, string Arabic, string English)> All =
+    public sealed record Definition(string Name, string Category, IReadOnlyList<string> Variables, string Arabic, string English);
+
+    /// <summary>What to register in WhatsApp Manager (category, variables in order, wording in both languages).</summary>
+    public static readonly IReadOnlyList<Definition> All =
     [
-        (Otp, "رمز التحقق الخاص بك في {{1}} هو {{2}}. لا تشاركه مع أحد.", "Your {{1}} verification code is {{2}}. Do not share it."),
-        (Receipt, "شكرًا لزيارتك {{1}}. فاتورتك رقم {{2}} بقيمة {{3}} ج.م: {{4}}", "Thank you for visiting {{1}}. Receipt {{2}}, {{3}} EGP: {{4}}"),
-        (RefillReminder, "{{1}}: حان موعد إعادة صرف {{2}}. اطلبه بالرد على هذه الرسالة.", "{{1}}: time to refill {{2}}. Reply to order."),
-        (Campaign, "{{1}}", "{{1}}"),
-        (OrderUpdate, "طلبك رقم {{1}} من {{2}}: {{3}}", "Your order {{1}} from {{2}}: {{3}}"),
-        (ReportSummary, "{{1}}", "{{1}}"),
-        (StaffAlert, "تنبيه من RxSuite: {{1}}", "RxSuite alert: {{1}}")
+        // Authentication templates use Meta's own fixed wording and a copy-code button; only the code varies.
+        new(Otp, "AUTHENTICATION", ["code"],
+            "{{1}} هو رمز التحقق الخاص بك.", "{{1}} is your verification code."),
+        new(RefillReminder, "UTILITY", ["customer name", "medicine", "runs out on", "reorder link"],
+            "مرحبًا {{1}}، دواء {{2}} سينفد حوالي {{3}}. لإعادة الطلب: {{4}} شكرًا لك.",
+            "Hello {{1}}, your {{2}} runs out around {{3}}. Reorder here: {{4}} Thank you."),
+        new(OrderUpdate, "UTILITY", ["order number", "what happened", "link"],
+            "تحديث طلبك رقم {{1}}: {{2}}. التفاصيل: {{3}} شكرًا لاختيارك لنا.",
+            "Update on your order {{1}}: {{2}}. Details: {{3}} Thank you for choosing us."),
+        new(Campaign, "MARKETING", ["customer name", "offer text"],
+            "مرحبًا {{1}}، {{2}} لإيقاف هذه الرسائل أرسل: إيقاف",
+            "Hello {{1}}, {{2}} To stop these messages reply STOP"),
+        new(ReportSummary, "UTILITY", ["report name", "summary"],
+            "تقرير {{1}}: {{2}}. مع تحيات RxSuite.",
+            "Report {{1}}: {{2}}. From RxSuite."),
+        new(StaffAlert, "UTILITY", ["title", "details"],
+            "تنبيه من RxSuite: {{1}} - {{2}}. افتح RxSuite للتفاصيل.",
+            "RxSuite alert: {{1}} - {{2}}. Open RxSuite for details.")
     ];
 
     public static string For(Customers.MessagePurpose purpose) => purpose switch
@@ -45,6 +59,9 @@ public static class WhatsAppTemplates
         Customers.MessagePurpose.Report => ReportSummary,
         _ => StaffAlert
     };
+
+    /// <summary>How many variables the template of a kind of message expects.</summary>
+    public static int VariablesOf(string template) => All.FirstOrDefault(d => d.Name == template)?.Variables.Count ?? 0;
 }
 
 #endregion
@@ -71,6 +88,12 @@ public sealed class Integration : TenantEntity<int>
 
     /// <summary>The names of the credential fields that are set (shown instead of the values).</summary>
     public string CredentialKeys { get; private set; } = string.Empty;
+
+    /// <summary>
+    /// The provider's id for this account, when its callbacks name the account rather than the tenant
+    /// (the WhatsApp phone number id). Not a secret; it routes an incoming webhook to its pharmacy.
+    /// </summary>
+    public string? ExternalId { get; private set; }
     public bool IsEnabled { get; private set; }
     public IntegrationStatus Status { get; private set; }
     public DateTime? LastSuccessAtUtc { get; private set; }
@@ -84,10 +107,12 @@ public sealed class Integration : TenantEntity<int>
     public static Integration Track(int tenantId, IntegrationType type, DateTime nowUtc) =>
         new() { TenantId = tenantId, Type = type, Provider = string.Empty, IsEnabled = true, Status = IntegrationStatus.NotConfigured, UpdatedAtUtc = nowUtc };
 
-    public void Configure(string provider, string protectedCredentials, IEnumerable<string> keys, bool enabled, DateTime nowUtc)
+    public void Configure(string provider, string protectedCredentials, IEnumerable<string> keys, bool enabled, DateTime nowUtc,
+        string? externalId = null)
     {
         if (string.IsNullOrWhiteSpace(provider)) throw new DomainException("Name the provider.");
         Provider = provider.Trim();
+        ExternalId = string.IsNullOrWhiteSpace(externalId) ? null : externalId.Trim();
         ProtectedCredentials = protectedCredentials;
         CredentialKeys = string.Join(",", keys.OrderBy(k => k));
         IsEnabled = enabled;

@@ -61,16 +61,6 @@ internal sealed class UnconfiguredInsuranceEligibilityGateway : IInsuranceEligib
 #endregion
 
 /// <summary>
-/// ADAPTER used until a WhatsApp Business or SMS provider is connected (CRM-05, CRM-07). It answers
-/// "not configured", so messages wait in the queue and leave as soon as a real adapter replaces it.
-/// </summary>
-internal sealed class UnconfiguredMessageGateway : IMessageGateway
-{
-    public Task<MessageSendResult> SendAsync(RxSuite.Domain.Customers.MessageChannel channel, string mobile, string body, string template, CancellationToken ct) =>
-        Task.FromResult(new MessageSendResult(MessageOutcome.NotConfigured));
-}
-
-/// <summary>
 /// ADAPTER used until Paymob is connected (BRD 8.12). No payment link is made, so the quote asks the
 /// customer to confirm by message, and refunds wait for the accountant (BR-ONL-2).
 /// </summary>

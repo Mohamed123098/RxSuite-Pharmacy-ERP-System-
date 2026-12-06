@@ -199,10 +199,24 @@ CREATE OR ALTER PROCEDURE dbo.usp_Integration_Get
 AS
 BEGIN
     SET NOCOUNT ON;
-    SELECT TenantId, Type, Provider, ProtectedCredentials, CredentialKeys, IsEnabled, Status, LastSuccessAtUtc, LastFailureAtUtc, LastError,
-           ConsecutiveFailures, UpdatedAtUtc
+    SELECT TenantId, Type, Provider, ProtectedCredentials, CredentialKeys, ExternalId, IsEnabled, Status, LastSuccessAtUtc, LastFailureAtUtc,
+           LastError, ConsecutiveFailures, UpdatedAtUtc
     FROM dbo.Integrations WHERE TenantId = @TenantId AND (@Type IS NULL OR Type = @Type)
     ORDER BY Type;
+END
+GO
+-- #endregion
+
+-- #region usp_Integration_GetByExternalId : every tenant; the pharmacy a provider's callback names (WhatsApp phone number id), enabled or not
+CREATE OR ALTER PROCEDURE dbo.usp_Integration_GetByExternalId
+    @Type TINYINT, @ExternalId NVARCHAR(100)
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SELECT TenantId, Type, Provider, ProtectedCredentials, CredentialKeys, ExternalId, IsEnabled, Status, LastSuccessAtUtc,
+           LastFailureAtUtc, LastError, ConsecutiveFailures, UpdatedAtUtc
+    FROM dbo.Integrations
+    WHERE Type = @Type AND ExternalId = @ExternalId;
 END
 GO
 -- #endregion
@@ -210,7 +224,7 @@ GO
 -- #region usp_Integration_Save : insert or update one provider's settings and health
 CREATE OR ALTER PROCEDURE dbo.usp_Integration_Save
     @TenantId INT, @Type TINYINT, @Provider NVARCHAR(50), @ProtectedCredentials NVARCHAR(MAX) = NULL, @CredentialKeys NVARCHAR(300),
-    @IsEnabled BIT, @Status TINYINT, @LastSuccessAtUtc DATETIME2(0) = NULL, @LastFailureAtUtc DATETIME2(0) = NULL, @LastError NVARCHAR(300) = NULL,
+    @ExternalId NVARCHAR(100) = NULL, @IsEnabled BIT, @Status TINYINT, @LastSuccessAtUtc DATETIME2(0) = NULL, @LastFailureAtUtc DATETIME2(0) = NULL, @LastError NVARCHAR(300) = NULL,
     @ConsecutiveFailures INT, @UpdatedAtUtc DATETIME2(0)
 AS
 BEGIN
@@ -218,11 +232,11 @@ BEGIN
     MERGE dbo.Integrations WITH (HOLDLOCK) AS t
     USING (SELECT @TenantId AS TenantId, @Type AS Type) AS s ON t.TenantId = s.TenantId AND t.Type = s.Type
     WHEN MATCHED THEN UPDATE SET Provider = @Provider, ProtectedCredentials = @ProtectedCredentials, CredentialKeys = @CredentialKeys,
-        IsEnabled = @IsEnabled, Status = @Status, LastSuccessAtUtc = @LastSuccessAtUtc, LastFailureAtUtc = @LastFailureAtUtc, LastError = @LastError,
+        ExternalId = @ExternalId, IsEnabled = @IsEnabled, Status = @Status, LastSuccessAtUtc = @LastSuccessAtUtc, LastFailureAtUtc = @LastFailureAtUtc, LastError = @LastError,
         ConsecutiveFailures = @ConsecutiveFailures, UpdatedAtUtc = @UpdatedAtUtc
-    WHEN NOT MATCHED THEN INSERT (TenantId, Type, Provider, ProtectedCredentials, CredentialKeys, IsEnabled, Status, LastSuccessAtUtc,
+    WHEN NOT MATCHED THEN INSERT (TenantId, Type, Provider, ProtectedCredentials, CredentialKeys, ExternalId, IsEnabled, Status, LastSuccessAtUtc,
         LastFailureAtUtc, LastError, ConsecutiveFailures, UpdatedAtUtc)
-        VALUES (@TenantId, @Type, @Provider, @ProtectedCredentials, @CredentialKeys, @IsEnabled, @Status, @LastSuccessAtUtc, @LastFailureAtUtc,
+        VALUES (@TenantId, @Type, @Provider, @ProtectedCredentials, @CredentialKeys, @ExternalId, @IsEnabled, @Status, @LastSuccessAtUtc, @LastFailureAtUtc,
         @LastError, @ConsecutiveFailures, @UpdatedAtUtc);
 END
 GO

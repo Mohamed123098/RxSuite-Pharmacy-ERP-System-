@@ -530,7 +530,7 @@ GO
 -- ============================================================================================
 
 -- #region usp_OutboundMessage_InsertMany : queues messages; returns each message's Id with its position in the list
-/* @MessagesJson: [{ "Ordinal", "TenantId", "PatientId", "Channel", "Mobile", "Body", "Purpose", "ReferenceId" }] */
+/* @MessagesJson: [{ "Ordinal", "TenantId", "PatientId", "Channel", "Mobile", "Body", "Purpose", "ReferenceId", "TemplateParametersJson" }] */
 CREATE OR ALTER PROCEDURE dbo.usp_OutboundMessage_InsertMany
     @MessagesJson NVARCHAR(MAX), @CreatedAtUtc DATETIME2(0)
 AS
@@ -540,26 +540,26 @@ BEGIN
     MERGE dbo.OutboundMessages AS t
     USING (SELECT * FROM OPENJSON(@MessagesJson)
            WITH (Ordinal INT, TenantId INT, PatientId INT, Channel TINYINT, Mobile NVARCHAR(20), Body NVARCHAR(1000), Purpose TINYINT,
-                 ReferenceId BIGINT)) AS s
+                 ReferenceId BIGINT, TemplateParametersJson NVARCHAR(2000))) AS s
     ON 1 = 0
     WHEN NOT MATCHED THEN
-        INSERT (TenantId, PatientId, Channel, Mobile, Body, Purpose, ReferenceId, Status, CreatedAtUtc)
-        VALUES (s.TenantId, s.PatientId, s.Channel, s.Mobile, s.Body, s.Purpose, s.ReferenceId, 1, @CreatedAtUtc)
+        INSERT (TenantId, PatientId, Channel, Mobile, Body, Purpose, ReferenceId, Status, CreatedAtUtc, TemplateParametersJson)
+        VALUES (s.TenantId, s.PatientId, s.Channel, s.Mobile, s.Body, s.Purpose, s.ReferenceId, 1, @CreatedAtUtc, s.TemplateParametersJson)
     OUTPUT s.Ordinal, inserted.Id;
 END
 GO
 -- #endregion
 
--- #region usp_OutboundMessage_GetQueued : every tenant; the oldest queued messages (only reports to staff when @StaffOnly = 1)
+-- #region usp_OutboundMessage_GetQueued : every tenant; the oldest queued messages that are due (only to staff when @StaffOnly = 1)
 CREATE OR ALTER PROCEDURE dbo.usp_OutboundMessage_GetQueued
-    @Max INT, @StaffOnly BIT = 0
+    @Max INT, @StaffOnly BIT = 0, @NowUtc DATETIME2(0)
 AS
 BEGIN
     SET NOCOUNT ON;
     SELECT TOP (@Max) Id, TenantId, PatientId, Channel, Mobile, Body, Purpose, ReferenceId, Status, Attempts, LastError,
-           ProviderMessageId, CreatedAtUtc, SentAtUtc
+           ProviderMessageId, CreatedAtUtc, SentAtUtc, DeliveredAtUtc, ReadAtUtc, NextAttemptAtUtc, TemplateParametersJson
     FROM dbo.OutboundMessages WITH (UPDLOCK, READPAST)
-    WHERE Status = 1 AND (@StaffOnly = 0 OR Purpose = 4)
+    WHERE Status = 1 AND (@StaffOnly = 0 OR Purpose IN (4, 5)) AND (NextAttemptAtUtc IS NULL OR NextAttemptAtUtc <= @NowUtc)
     ORDER BY Id;
 END
 GO
@@ -568,14 +568,44 @@ GO
 -- #region usp_OutboundMessage_Update : the result of one sending attempt (the channel changes on an SMS fallback, INT-03)
 CREATE OR ALTER PROCEDURE dbo.usp_OutboundMessage_Update
     @TenantId INT, @MessageId BIGINT, @Status TINYINT, @Attempts INT, @LastError NVARCHAR(300) = NULL,
-    @ProviderMessageId NVARCHAR(100) = NULL, @SentAtUtc DATETIME2(0) = NULL, @Channel TINYINT
+    @ProviderMessageId NVARCHAR(100) = NULL, @SentAtUtc DATETIME2(0) = NULL, @Channel TINYINT, @NextAttemptAtUtc DATETIME2(0) = NULL
 AS
 BEGIN
     SET NOCOUNT ON;
     UPDATE dbo.OutboundMessages
     SET Status = @Status, Attempts = @Attempts, LastError = @LastError, ProviderMessageId = @ProviderMessageId, SentAtUtc = @SentAtUtc,
-        Channel = @Channel
+        Channel = @Channel, NextAttemptAtUtc = @NextAttemptAtUtc
     WHERE TenantId = @TenantId AND Id = @MessageId AND Status = 1;   -- a message cancelled meanwhile stays cancelled
+END
+GO
+-- #endregion
+
+-- #region usp_OutboundMessage_GetByProviderId : every tenant; the message a provider's status callback names (BR-INT-1)
+CREATE OR ALTER PROCEDURE dbo.usp_OutboundMessage_GetByProviderId
+    @ProviderMessageId NVARCHAR(100)
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SELECT TOP (1) Id, TenantId, PatientId, Channel, Mobile, Body, Purpose, ReferenceId, Status, Attempts, LastError,
+           ProviderMessageId, CreatedAtUtc, SentAtUtc, DeliveredAtUtc, ReadAtUtc, NextAttemptAtUtc, TemplateParametersJson
+    FROM dbo.OutboundMessages WITH (UPDLOCK)
+    WHERE ProviderMessageId = @ProviderMessageId;
+END
+GO
+-- #endregion
+
+-- #region usp_OutboundMessage_ApplyProviderStatus : delivered / read, or failed (back to the queue as SMS, INT-03)
+CREATE OR ALTER PROCEDURE dbo.usp_OutboundMessage_ApplyProviderStatus
+    @TenantId INT, @MessageId BIGINT, @Status TINYINT, @Channel TINYINT, @Attempts INT, @LastError NVARCHAR(300) = NULL,
+    @ProviderMessageId NVARCHAR(100) = NULL, @SentAtUtc DATETIME2(0) = NULL, @DeliveredAtUtc DATETIME2(0) = NULL,
+    @ReadAtUtc DATETIME2(0) = NULL, @NextAttemptAtUtc DATETIME2(0) = NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
+    UPDATE dbo.OutboundMessages
+    SET Status = @Status, Channel = @Channel, Attempts = @Attempts, LastError = @LastError, ProviderMessageId = @ProviderMessageId,
+        SentAtUtc = @SentAtUtc, DeliveredAtUtc = @DeliveredAtUtc, ReadAtUtc = @ReadAtUtc, NextAttemptAtUtc = @NextAttemptAtUtc
+    WHERE TenantId = @TenantId AND Id = @MessageId AND Status IN (2, 5, 6);   -- only what the provider had accepted
 END
 GO
 -- #endregion
@@ -634,7 +664,7 @@ BEGIN
     SELECT TOP (200) c.Id, c.Name, c.Channel, c.Status, c.ConditionCode, c.InactiveDays, c.BranchId, c.TierName, c.MatchedCount,
            c.RecipientCount, c.CreatedAtUtc, c.SentAtUtc,
            (SELECT COUNT(*) FROM dbo.OutboundMessages m
-            WHERE m.TenantId = @TenantId AND m.Purpose = 2 AND m.ReferenceId = c.Id AND m.Status = 2) AS MessagesSent
+            WHERE m.TenantId = @TenantId AND m.Purpose = 2 AND m.ReferenceId = c.Id AND m.Status IN (2, 5, 6)) AS MessagesSent
     FROM dbo.Campaigns c
     WHERE c.TenantId = @TenantId
     ORDER BY c.Id DESC;

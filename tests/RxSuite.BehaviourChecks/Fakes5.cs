@@ -13,14 +13,21 @@ partial class Db : ICustomerRepository, ILoyaltyRepository, ICreditRepository, I
     public List<RefillReminder> Reminders = new(); public List<OutboundMessage> Messages = new(); public List<Campaign> Campaigns = new();
     public MessageOutcome MessageOutcome = MessageOutcome.NotConfigured; public List<string> SentBodies = new();
 
-    public List<(MessageChannel Channel, string Template, string Body)> SentLog = new(); public bool WhatsAppDown;
-    Task<MessageSendResult> IMessageGateway.SendAsync(MessageChannel c, string m, string b, string template, CancellationToken ct)
+    public List<(MessageChannel Channel, string Template, string Body, IReadOnlyList<string> Values)> SentLog = new(); public bool WhatsAppDown;
+    /// <summary>Pharmacies with no provider at all, and pharmacies with SMS only (no WhatsApp).</summary>
+    public HashSet<int> NoProviderTenants = new(), SmsOnlyTenants = new();
+    Task<MessageSendResult> IMessageGateway.SendAsync(OutboundMessage msg, CancellationToken ct)
     {
-        if (MessageOutcome == MessageOutcome.Sent && WhatsAppDown && c == MessageChannel.WhatsApp)
+        if (NoProviderTenants.Contains(msg.TenantId) || (SmsOnlyTenants.Contains(msg.TenantId) && msg.Channel == MessageChannel.WhatsApp))
+            return Task.FromResult(new MessageSendResult(MessageOutcome.NotConfigured));
+        if (MessageOutcome == MessageOutcome.Sent && WhatsAppDown && msg.Channel == MessageChannel.WhatsApp)
             return Task.FromResult(new MessageSendResult(MessageOutcome.Failed, null, "131026 not a WhatsApp number"));
-        if (MessageOutcome == MessageOutcome.Sent) { SentBodies.Add(b); SentLog.Add((c, template, b)); }
-        return Task.FromResult(new MessageSendResult(MessageOutcome, "wamid-1"));
+        if (MessageOutcome == MessageOutcome.Sent) { SentBodies.Add(msg.Body); SentLog.Add((msg.Channel, msg.Template, msg.Body, msg.TemplateParameters)); }
+        return Task.FromResult(new MessageSendResult(MessageOutcome, "wamid-" + msg.Id));
     }
+    Task<bool> IMessageGateway.IsConfiguredAsync(int tenantId, MessageChannel channel, CancellationToken ct) =>
+        Task.FromResult(MessageOutcome != MessageOutcome.NotConfigured && !NoProviderTenants.Contains(tenantId)
+                        && !(channel == MessageChannel.WhatsApp && SmsOnlyTenants.Contains(tenantId)));
 
     // customers
     Task<int?> ICustomerRepository.GetIdByMobileAsync(string m, CancellationToken ct) => Task.FromResult(Patients.FirstOrDefault(p => p.Mobile == m && p.TenantId == Me.TenantId)?.Id);
@@ -71,7 +78,11 @@ partial class Db : ICustomerRepository, ILoyaltyRepository, ICreditRepository, I
     Task<IReadOnlyList<DueReminder>> IMessagingRepository.GetDueRemindersAsync(DateOnly today, int max, CancellationToken ct) => Task.FromResult<IReadOnlyList<DueReminder>>(Reminders.Where(r => r.IsDue(today)).Take(max).Select(r =>
         { var p = Patients.First(x => x.Id == r.PatientId); return new DueReminder(r, p.FullName, p.Mobile, p.HasConsent(ConsentType.RefillReminders), p.IsAnonymised, Items.First(i => i.Id == r.ItemId).NameEn); }).ToList());
     Task IMessagingRepository.AddMessagesAsync(IReadOnlyList<OutboundMessage> m, CancellationToken ct) { foreach (var x in m) { x.AssignId(Messages.Count + 1); Messages.Add(x); } return Task.CompletedTask; }
-    Task<IReadOnlyList<OutboundMessage>> IMessagingRepository.GetQueuedMessagesAsync(int max, bool staffOnly, CancellationToken ct) => Task.FromResult<IReadOnlyList<OutboundMessage>>(Messages.Where(m => m.Status == MessageStatus.Queued && (!staffOnly || m.Purpose == MessagePurpose.Report)).Take(max).ToList());
+    Task<IReadOnlyList<OutboundMessage>> IMessagingRepository.GetQueuedMessagesAsync(int max, bool staffOnly, DateTime now, CancellationToken ct) => Task.FromResult<IReadOnlyList<OutboundMessage>>(Messages.Where(m => m.Status == MessageStatus.Queued
+        && (!staffOnly || m.Purpose is MessagePurpose.Report or MessagePurpose.Alert) && (m.NextAttemptAtUtc is null || m.NextAttemptAtUtc <= now)).Take(max).ToList());
+    Task<OutboundMessage?> IMessagingRepository.GetMessageByProviderIdAsync(string id, CancellationToken ct) => Task.FromResult(Messages.FirstOrDefault(m => m.ProviderMessageId == id));
+    public int ProviderStatusSaves;
+    Task IMessagingRepository.ApplyProviderStatusAsync(OutboundMessage m, CancellationToken ct) { ProviderStatusSaves++; return Task.CompletedTask; }
     Task IMessagingRepository.UpdateMessageAsync(OutboundMessage m, CancellationToken ct) => Task.CompletedTask;
     Task<int> IMessagingRepository.AddCampaignAsync(Campaign c, CancellationToken ct) { c.AssignId(Campaigns.Count + 1); Campaigns.Add(c); return Task.FromResult(c.Id); }
     Task<Campaign?> IMessagingRepository.GetCampaignAsync(int id, CancellationToken ct) => Task.FromResult(Campaigns.FirstOrDefault(c => c.Id == id && c.TenantId == Me.TenantId));

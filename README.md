@@ -123,9 +123,10 @@ RxSuite.sln
 │  ├─ db/deploy.sh              creates the database from the scripts
 │  └─ ci/smoke.sh               end-to-end run against a live API
 ├─ tests/
-│  └─ RxSuite.BehaviourChecks   496 checks of the use cases against in-memory repositories
+│  └─ RxSuite.BehaviourChecks   532 checks of the use cases against in-memory repositories
 ├─ docs/
 │  ├─ public-api.md             developer guide: OAuth2, the read API, webhooks and signatures
+│  ├─ whatsapp-setup.md         connecting Meta's WhatsApp Cloud API and SMS Misr
 │  └─ assets/                   logo and banner
 └─ src/
    ├─ RxSuite.Domain            entities, value rules, FEFO allocator, ETA status flow, BusinessRules
@@ -553,9 +554,16 @@ flowchart LR
   import finishing. Each goes to the users who hold the matching permission and can see the branch.
   Each user picks the channels per alert (in app, WhatsApp, SMS, e-mail, push) or switches it off;
   the same alert is never raised twice for the same day and branch.
-- **WhatsApp and SMS** (INT-02, INT-03): every outbound message carries its Business API template name
-  (Arabic and English text kept with it). When WhatsApp refuses a message, the same message is queued
-  again as an SMS, and the log says why.
+- **WhatsApp and SMS** (INT-02, INT-03): the adapters for **Meta's WhatsApp Cloud API** and **SMS Misr**
+  are written. Each pharmacy connects its own number and SMS account on the Integrations screen; RxSuite's
+  own shared accounts can stand in for a pharmacy without one. On WhatsApp every message goes as its approved
+  template with its values (refill reminder, order update, offer, report, alert); by SMS as plain text.
+  When WhatsApp refuses a message, or reports later that it could not deliver it, the same message goes
+  again by SMS, and the log says why. A pharmacy with no provider at all does not hold up the queue: its
+  messages wait 30 minutes and try again. See the [WhatsApp setup guide](docs/whatsapp-setup.md).
+- **Meta's webhook** (BR-INT-1, ONL-03): one signed address for every pharmacy's number. Delivered and read
+  reports update each message; a customer's message (text, or a prescription photo fetched from Meta)
+  becomes an online order in the pharmacy whose number it was sent to.
 - **Delivery log** (BR-INT-1): every alert, per user and channel, with the message queue's own status
   (queued, sent, delivered, failed), or "no provider" for a channel nothing is connected to.
 - **Integration settings and health** (INT-11): credentials are stored encrypted (ASP.NET Data
@@ -657,7 +665,7 @@ A use case lives in one file with the regions `Command`/`Query`, `Validator`, `H
 6. **Checks.**
 
    ```bash
-   dotnet run --project tests/RxSuite.BehaviourChecks      # 496 checks, no database needed
+   dotnet run --project tests/RxSuite.BehaviourChecks      # 532 checks, no database needed
    HOST=https://localhost:7080 scripts/ci/smoke.sh          # end to end on a running API and database
    ```
 
@@ -698,7 +706,7 @@ A use case lives in one file with the regions `Command`/`Query`, `Validator`, `H
 | 🔮 Forecasts | `POST /api/branches/{id}/forecast/run?horizonWeeks=`, `GET .../forecast/items/{itemId}`, `GET .../forecast/analysis?abc=&xyz=&deadOnly=&slowOnly=` |
 | 💡 Reorder suggestions | `GET /api/branches/{id}/reorder-suggestions?lang=`, `POST .../reorder-suggestions/decisions`, `POST .../reorder-suggestions/order`, `PUT /api/suppliers/{id}/items/{itemId}/terms` |
 | ⏰ Report schedules | `GET/POST /api/reports/schedules`, `POST /api/reports/schedules/{id}/send-now`, `.../disable` |
-| 🔗 Webhooks | `POST /api/webhooks/whatsapp/{tenantId}`, `POST /api/webhooks/online-payment` (shared-secret header) |
+| 🔗 Webhooks | `GET/POST /api/webhooks/meta/whatsapp` (Meta's verification and signed callbacks), `POST /api/webhooks/whatsapp/{tenantId}` (another provider, shared-secret header), `POST /api/webhooks/online-payment` |
 | 🛡️ Privacy | `GET /api/customers/{id}/data-export`, `POST /api/customers/{id}/anonymise` |
 | 🔔 Notifications | `GET /api/notifications?unreadOnly=`, `POST /api/notifications/read`, `GET/PUT /api/notifications/preferences`, `GET /api/notifications/log?from=&to=&type=` |
 | 🔌 Integrations | `GET /api/integrations/health`, `PUT /api/integrations/{type}`, `GET/POST /api/integrations/api-clients`, `POST .../api-clients/{id}/revoke`, `GET/POST /api/integrations/webhooks`, `POST .../webhooks/{id}/deactivate`, `GET .../webhooks/deliveries`, `POST .../webhooks/deliveries/{id}/retry` |
@@ -756,7 +764,7 @@ near-expiry alerts.
 | 8.13 Hospital | HSP-02, HSP-03, HSP-04, HSP-06, HSP-07, HSP-09; BR-HSP-1, 2; AC-HSP-1; US-HSP-2 |
 | 8.14 Reports | REP-01, REP-02, REP-05; BR-REP-1, 2; AC-REP-1; US-REP-2, US-REP-3 |
 | 8.15 AI | AI-01 to AI-06; BR-AI-1, 2; AC-AI-1; US-AI-1, US-AI-2 |
-| 8.16 Integrations | INT-01, INT-03, INT-09, INT-10, INT-11; BR-INT-1, 2; AC-INT-1; US-INT-1, 2, 3 |
+| 8.16 Integrations | INT-01, INT-02, INT-03, INT-09, INT-10, INT-11; BR-INT-1, 2; AC-INT-1; US-INT-1, 2, 3 |
 
 </details>
 
@@ -814,16 +822,15 @@ near-expiry alerts.
 - ONL-01 the shop's API (catalogue, delivery options, checkout, tracking, rating) is built; **the patient
   app and web pages, patient accounts (OTP login), order history and reorder are not**. ONL-02
   white-label branding is not built.
-- ONL-03 orders, photos and quotes over WhatsApp work through a normalised webhook; **the WhatsApp
-  Business adapter** (receiving media from Meta and sending through the queue) is not written.
+- ONL-03 orders, photos and quotes over WhatsApp work end to end with Meta's Cloud API; a PDF or a voice
+  note is flagged for the pharmacist, who answers it on WhatsApp (only images are attached to the order).
 - ONL-07 the driver's list, map and call links, cash and proof photo are API endpoints; there is no
   driver app screen yet. ONL-09 sends WhatsApp messages; push notifications need the app.
 - BR-ONL-2 refunds go through the payment port, but **no Paymob adapter is connected**:
   `UnconfiguredOnlinePaymentGateway` makes no payment links and leaves refunds for the accountant.
 - ONL-06 zones are lists of area names; map polygons are not built.
-- CRM-05 reminders are queued and timed, but **no WhatsApp or SMS provider is connected**:
-  `UnconfiguredMessageGateway` keeps them in the queue. The reorder link points to a page that comes
-  with online orders (8.12).
+- CRM-05 reminders go by WhatsApp or SMS once the pharmacy connects a provider. The reorder link points
+  to a page that comes with online orders (8.12).
 - CRM-07 segments: condition, inactive days, branch and tier; campaigns send immediately (no scheduling)
   and the queue has no per-provider rate limit yet.
 - HSP-01 wards, rooms, beds and admissions are built, with the HIS visit number for an interface; **no
@@ -844,9 +851,10 @@ near-expiry alerts.
 - REP-10 the dashboard API is one compact call for a phone; the screens are part of the React template.
 - INT-01 push and e-mail are channels a user can choose, but no push service or e-mail gateway is
   connected yet: the log shows them as "no provider". The bell is an API; its screen is in the React template.
-- INT-02 every message carries its WhatsApp template name and Arabic/English text, but the templates still
-  have to be registered with Meta and **the WhatsApp Business adapter is not written**
-  (`UnconfiguredMessageGateway`), and no SMS provider is connected either.
+- INT-02/INT-03 the adapters are written and checked against Meta's and SMS Misr's documented formats,
+  but **not yet run against the live services**: the templates must be registered and approved in WhatsApp
+  Manager first, and SMS Misr's language codes (1 and 2 on its page, unnamed) confirmed with the account
+  manager. SMS delivery reports are not read (WhatsApp's are).
 - INT-04 subscription payments arrive by webhook and online orders use the payment port, but **no Paymob
   or Fawry adapter is written**.
 - INT-11 credentials are saved and health is tracked; there is no "test connection" button yet.
@@ -985,6 +993,21 @@ terminals), INT-06 (distributors), INT-07 (insurer/TPA connections), INT-08 (HL7
     purchase.
 46. **Import roles** (seed): owners, branch managers and inventory clerks import; only owners manage
     integrations, API clients and webhooks.
+47. **One Meta app for all pharmacies**: each pharmacy's WhatsApp number is connected to RxSuite's Meta app,
+    so one webhook address serves them all; the phone number id names the pharmacy. One number belongs to
+    one pharmacy only.
+48. **Template wording** (`WhatsAppTemplates`) is fixed text around numbered values, because Meta refuses a
+    body that starts or ends with a value. Values lose their line breaks (Meta refuses those too), and the
+    total is kept under 900 characters.
+49. **A pharmacy's own account first**, then RxSuite's shared one (if set in `Messaging`), else nothing. A
+    pharmacy that switches its own integration off sends nothing on that channel, not even through the
+    shared account.
+50. **SMS fallback**: when WhatsApp refuses a message, reports it undeliverable, or is not connected while
+    SMS is, the message goes by SMS with the same text. An SMS failure has no further fallback.
+51. **Staff alerts ignore quiet hours** at night too: the queue now picks alerts up with reports outside
+    09:00–21:00 (before, alerts waited for the morning).
+52. **Graph API version** is set in `Messaging:WhatsApp:GraphVersion` (v26.0); moving to a newer version is
+    a settings change.
 
 ---
 
@@ -995,7 +1018,7 @@ Every push runs [`.github/workflows/ci.yml`](.github/workflows/ci.yml) on GitHub
 ```mermaid
 flowchart LR
     P["⬆️ push / PR"] --> B["🧱 .NET 11 SDK<br/>NuGet restore<br/>build, warnings = errors"]
-    B --> C["✅ 496 behaviour checks"]
+    B --> C["✅ 532 behaviour checks"]
     P --> D[("🗄️ SQL Server 2022<br/>schema · seed · 16 procedure files<br/>missing-object check")]
     D --> A["🚀 API on that database"]
     A --> S["🔥 Smoke test<br/>sign-up → sale → return<br/>OAuth2 → public API → import<br/>every list and report"]
@@ -1006,9 +1029,9 @@ flowchart LR
 | Check | Result |
 |---|---|
 | Build on .NET 11 | ✅ .NET 11 SDK with the real NuGet packages, no warnings |
-| Behaviour | ✅ 496 checks of the use cases and domain rules (`tests/RxSuite.BehaviourChecks`) |
+| Behaviour | ✅ 532 checks of the use cases and domain rules (`tests/RxSuite.BehaviourChecks`) |
 | SQL on a real server | ✅ SQL Server 2022: 97 tables, 265 procedures and 4 functions created, no procedure refers to a missing object |
-| End to end | ✅ The API on that database: the main path of a new pharmacy (sign-up, staff, item, receipt, shift, sale, return), the 8.16 path (alerts, API client, OAuth2 token, public API, webhook, import with an error file), a pharmacist's clinical screens, and every list and report answer without a server error |
+| End to end | ✅ The API on that database: the main path of a new pharmacy (sign-up, staff, item, receipt, shift, sale, return), the 8.16 path (alerts, API client, OAuth2 token, public API, webhook, import with an error file), Meta's signed WhatsApp webhook turning a customer's message into an order, a pharmacist's clinical screens, and every list and report answer without a server error |
 | Front end | ✅ The React template builds |
 
 > [!NOTE]

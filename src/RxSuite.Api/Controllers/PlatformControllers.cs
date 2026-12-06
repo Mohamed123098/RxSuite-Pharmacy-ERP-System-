@@ -103,8 +103,9 @@ public sealed class WebhooksController(IDispatcher dispatcher, IConfiguration co
         IsTrustedCaller("Webhooks:PaymentSecret") ? await Send(command, ct) : Unauthorized();
 
     /// <summary>
-    /// ONL-03: a WhatsApp message to the pharmacy's number. The WhatsApp Business adapter (not built)
-    /// downloads the media and posts this normalised message; the pharmacy is in the route.
+    /// ONL-03: a WhatsApp message to the pharmacy's number, already read by someone else (a WhatsApp
+    /// provider other than Meta, or a test). Messages from Meta's Cloud API come to
+    /// api/webhooks/meta/whatsapp instead, signed by Meta.
     /// </summary>
     [HttpPost("whatsapp/{tenantId:int}")]
     [RequestSizeLimit(10 * 1024 * 1024)]

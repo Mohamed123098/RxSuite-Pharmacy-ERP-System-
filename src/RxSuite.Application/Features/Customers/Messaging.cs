@@ -91,15 +91,17 @@ internal sealed class QueueDueRefillRemindersHandler(IMessagingRepository messag
             else if (string.IsNullOrWhiteSpace(due.Mobile)) reminder.Skip("No mobile number.");
             else
             {
-                var body = MessageTemplate.Fill(rules.Customers.RefillReminderTemplate, new Dictionary<string, string>
+                var values = new Dictionary<string, string>
                 {
                     ["name"] = due.PatientName,
                     ["item"] = due.ItemName,
                     ["date"] = reminder.RunsOutOn.ToString("d/M", CultureInfo.InvariantCulture),
                     ["link"] = string.Format(CultureInfo.InvariantCulture, rules.Customers.ReorderLinkTemplate, reminder.Id)
-                });
+                };
+                var body = MessageTemplate.Fill(rules.Customers.RefillReminderTemplate, values);
                 var message = OutboundMessage.Queue(reminder.TenantId, reminder.PatientId, rules.Customers.ReminderChannel, due.Mobile!,
-                    body, MessagePurpose.RefillReminder, reminder.Id, clock.UtcNow);
+                    body, MessagePurpose.RefillReminder, reminder.Id, clock.UtcNow,
+                    [values["name"], values["item"], values["date"], values["link"]]);   // INT-02, in the template's order
                 await messaging.AddMessagesAsync([message], ct);
                 reminder.MarkSent(message.Id);
                 queued++;
@@ -115,8 +117,9 @@ internal sealed class QueueDueRefillRemindersHandler(IMessagingRepository messag
 #region The message queue
 
 /// <summary>
-/// The job: sends queued messages within the allowed Cairo hours. Without a configured provider the
-/// messages simply wait; a failure is retried until the attempts run out.
+/// The job: sends queued messages within the allowed Cairo hours. A pharmacy without a provider for the
+/// channel gets an SMS fallback if it has SMS, otherwise its messages wait without blocking other
+/// pharmacies; a failure is retried until the attempts run out.
 /// </summary>
 [NoUserRequired]
 public sealed record SendQueuedMessagesCommand(int BatchSize = 100) : ICommand<int>;
@@ -133,11 +136,20 @@ internal sealed class SendQueuedMessagesHandler(IMessagingRepository messaging, 
         var quietHours = hour < rules.Customers.SendFromHour || hour >= rules.Customers.SendUntilHour;
 
         var sent = 0;
-        foreach (var message in await messaging.GetQueuedMessagesAsync(c.BatchSize, quietHours, ct))
+        foreach (var message in await messaging.GetQueuedMessagesAsync(c.BatchSize, quietHours, clock.UtcNow, ct))
         {
-            // INT-02: WhatsApp gets the approved template; the same text serves SMS.
-            var result = await gateway.SendAsync(message.Channel, message.Mobile, message.Body, message.Template, ct);
-            if (result.Outcome == MessageOutcome.NotConfigured) break;   // nothing can be sent yet: leave the queue alone
+            // INT-02: WhatsApp gets the approved template with its values; the same text serves SMS.
+            var result = await gateway.SendAsync(message, ct);
+            if (result.Outcome == MessageOutcome.NotConfigured)
+            {
+                // INT-03: no WhatsApp for this pharmacy, but SMS is connected: send it by SMS. With neither, wait.
+                if (!(message.Channel == MessageChannel.WhatsApp && await gateway.IsConfiguredAsync(message.TenantId, MessageChannel.Sms, ct)
+                      && message.FallBackToSms("WhatsApp is not connected")))
+                    message.Defer(clock.UtcNow.AddMinutes(rules.Customers.UnconfiguredRetryMinutes),
+                        $"No {message.Channel} provider is connected for this pharmacy yet.");
+                await messaging.UpdateMessageAsync(message, ct);
+                continue;
+            }
 
             var type = message.Channel == MessageChannel.WhatsApp ? Domain.Integrations.IntegrationType.WhatsApp : Domain.Integrations.IntegrationType.Sms;
             if (result.Outcome == MessageOutcome.Sent)

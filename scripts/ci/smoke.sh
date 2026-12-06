@@ -117,6 +117,36 @@ code=$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $TOKEN" 
 if [[ "$code" == 200 ]]; then echo "  ✅ import error file                                  200"; else echo "  ❌ import error file $code"; FAILS=$((FAILS + 1)); fi
 #endregion
 
+#region WhatsApp: Meta's webhook (INT-02, BR-INT-1, ONL-03); runs when the API was given an app secret
+if [[ -n "${META_APP_SECRET:-}" && -n "${META_VERIFY_TOKEN:-}" ]]; then
+  code=$(curl -s -o /tmp/smoke.out -w '%{http_code}' "$HOST/api/webhooks/meta/whatsapp?hub.mode=subscribe&hub.verify_token=$META_VERIFY_TOKEN&hub.challenge=ch-$STAMP")
+  if [[ "$code" == 200 && "$(cat /tmp/smoke.out)" == "ch-$STAMP" ]]; then echo "  ✅ Meta verifies the webhook address               200"; else echo "  ❌ Meta verification $code $(head -c 200 /tmp/smoke.out)"; FAILS=$((FAILS + 1)); fi
+  code=$(curl -s -o /dev/null -w '%{http_code}' "$HOST/api/webhooks/meta/whatsapp?hub.mode=subscribe&hub.verify_token=wrong&hub.challenge=x")
+  if [[ "$code" =~ ^40[13]$ ]]; then echo "  ✅ a wrong verify token is refused                    $code"; else echo "  ❌ wrong verify token gave $code"; FAILS=$((FAILS + 1)); fi
+
+  PNID="ci$STAMP"
+  call "connect WhatsApp (Meta Cloud API)" 2xx PUT /api/integrations/WhatsApp "{ \"provider\": \"Meta Cloud API\", \"credentials\": { \"phoneNumberId\": \"$PNID\", \"accessToken\": \"EAAci-not-real\" } }"
+  call "a missing token is refused" ok PUT /api/integrations/Sms '{ "provider": "SMS Misr", "credentials": { "username": "u" } }'
+  [[ "$(echo "$OUT" | jq -r '.title // .code // empty')" == *Credentials* || "$OUT" == *"needs"* ]] || { echo "  ❌ expected a credentials error: $OUT"; FAILS=$((FAILS + 1)); }
+
+  call "inbox before" 2xx GET /api/online-orders
+  BEFORE=$(echo "$OUT" | jq 'length')
+  # A customer writes to the pharmacy's number: Meta's payload, signed with the app secret.
+  printf '%s' "{\"object\":\"whatsapp_business_account\",\"entry\":[{\"id\":\"WABA\",\"changes\":[{\"field\":\"messages\",\"value\":{\"messaging_product\":\"whatsapp\",
+\"metadata\":{\"display_phone_number\":\"201000000000\",\"phone_number_id\":\"$PNID\"},\"contacts\":[{\"profile\":{\"name\":\"CI Customer\"},\"wa_id\":\"201077$(printf '%06d' $((STAMP % 1000000)))\"}],
+\"messages\":[{\"from\":\"201077$(printf '%06d' $((STAMP % 1000000)))\",\"id\":\"wamid.ci$STAMP\",\"timestamp\":\"$STAMP\",\"type\":\"text\",\"text\":{\"body\":\"عايز علبة بنادول\"}}],
+\"statuses\":[{\"id\":\"wamid.unknown$STAMP\",\"status\":\"delivered\",\"timestamp\":\"$STAMP\",\"recipient_id\":\"201000000001\"}]}}]}]}" > /tmp/meta.json
+  SIG="sha256=$(openssl dgst -sha256 -hmac "$META_APP_SECRET" -hex < /tmp/meta.json | sed 's/^.*= //')"
+  code=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -H "X-Hub-Signature-256: sha256=00$SIG" --data-binary @/tmp/meta.json "$HOST/api/webhooks/meta/whatsapp")
+  if [[ "$code" == 401 ]]; then echo "  ✅ a wrong signature is refused                       401"; else echo "  ❌ wrong signature gave $code"; FAILS=$((FAILS + 1)); fi
+  code=$(curl -s -o /tmp/smoke.out -w '%{http_code}' -X POST -H 'Content-Type: application/json' -H "X-Hub-Signature-256: $SIG" --data-binary @/tmp/meta.json "$HOST/api/webhooks/meta/whatsapp")
+  if [[ "$code" == 200 ]]; then echo "  ✅ Meta's signed webhook (message + status)            200"; else echo "  ❌ signed webhook $code $(head -c 300 /tmp/smoke.out)"; FAILS=$((FAILS + 1)); fi
+  call "inbox after" 2xx GET /api/online-orders
+  AFTER=$(echo "$OUT" | jq 'length')
+  if [[ $AFTER -eq $((BEFORE + 1)) ]]; then echo "  ✅ ONL-03 the WhatsApp message became an order in the right pharmacy"; else echo "  ❌ inbox $BEFORE -> $AFTER"; FAILS=$((FAILS + 1)); fi
+fi
+#endregion
+
 echo "== Part 2: every list and report (no 5xx) =="
 
 #region sweep
