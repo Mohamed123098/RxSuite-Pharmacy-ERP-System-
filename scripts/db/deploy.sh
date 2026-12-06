@@ -24,14 +24,15 @@ done
 [[ $failed -eq 0 ]] || { echo "Some stored procedures failed (see Msg lines above)."; exit 1; }
 
 # A procedure that names a table or a procedure that does not exist is created without complaint
-# (deferred name resolution) and fails only when called, so list any such reference now.
+# (deferred name resolution) and fails only when called, so list any such reference now. Every object
+# is written as dbo.<name> in these scripts, so only schema-qualified names are checked: an unqualified
+# name is an alias or a CTE (SQL Server lists those too when a statement uses a temp table).
 $SQLCMD -b -I -d "$DB" -h -1 -W -Q "
 SET NOCOUNT ON;
 SELECT CONCAT(OBJECT_NAME(d.referencing_id), ' -> ', d.referenced_entity_name)
 FROM sys.sql_expression_dependencies d
-WHERE d.referenced_id IS NULL AND d.referenced_database_name IS NULL AND d.is_ambiguous = 0
-  AND d.referenced_entity_name NOT LIKE '#%' AND d.referenced_entity_name NOT IN ('inserted', 'deleted')
-  AND OBJECT_ID(QUOTENAME(ISNULL(d.referenced_schema_name, 'dbo')) + '.' + QUOTENAME(d.referenced_entity_name)) IS NULL
+WHERE d.referenced_id IS NULL AND d.referenced_database_name IS NULL AND d.referenced_schema_name IS NOT NULL AND d.is_ambiguous = 0
+  AND OBJECT_ID(QUOTENAME(d.referenced_schema_name) + '.' + QUOTENAME(d.referenced_entity_name)) IS NULL
   AND TYPE_ID(d.referenced_entity_name) IS NULL;
 IF @@ROWCOUNT > 0 THROW 50000, 'Some procedures refer to objects that do not exist (listed above).', 1;"
 
