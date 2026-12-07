@@ -106,6 +106,64 @@ jobs:
         if: always()
         run: cat api.log
 
+  postman-examples:
+    name: Postman examples with real answers
+    runs-on: ubuntu-24.04
+    services:
+      mssql:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: "Y"
+          MSSQL_SA_PASSWORD: "RxSuite_CI_only_1"   # a throwaway container that lives for this job only
+        ports:
+          - 1433:1433
+        options: >-
+          --health-cmd "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P RxSuite_CI_only_1 -Q 'SELECT 1' -b"
+          --health-interval 10s --health-timeout 5s --health-retries 20
+    env:
+      SA_PASSWORD: "RxSuite_CI_only_1"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create the database from the scripts
+        run: |
+          docker cp database ${{ job.services.mssql.id }}:/tmp/database
+          docker cp scripts/db/deploy.sh ${{ job.services.mssql.id }}:/tmp/deploy.sh
+          docker exec -e SQLCMD="/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P $SA_PASSWORD -C" \
+            ${{ job.services.mssql.id }} bash /tmp/deploy.sh RxSuite /tmp/database
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "11.0.x"
+      - name: Start the API on the fresh database
+        run: |
+          dotnet build src/RxSuite.Api/RxSuite.Api.csproj -c Release
+          export PrescriptionImages__Key=$(openssl rand -base64 32)
+          nohup dotnet run --project src/RxSuite.Api -c Release --no-build --no-launch-profile > api.log 2>&1 &
+          for i in $(seq 1 60); do curl -sf http://localhost:5080/api/public/plans > /dev/null && break; sleep 2; done
+        env:
+          ASPNETCORE_URLS: http://localhost:5080
+          ASPNETCORE_ENVIRONMENT: Development
+          Jobs__Enabled: "false"
+          ConnectionStrings__Default: "Server=localhost,1433;Database=RxSuite;User Id=sa;Password=${{ env.SA_PASSWORD }};TrustServerCertificate=True;"
+      - name: Run every request and keep the real answers
+        run: |
+          npx --yes newman@6 run docs/postman/RxSuite.postman_collection.json -e docs/postman/RxSuite.postman_environment.json \
+            --env-var host=http://localhost:5080 --reporters json --reporter-json-export newman.json --timeout-request 20000 > /dev/null || true
+          mkdir -p out
+          node scripts/ci/postman-examples.js docs/postman/RxSuite.postman_collection.json newman.json out/RxSuite.with-answers.postman_collection.json
+          cp docs/postman/RxSuite.postman_environment.json out/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RxSuite-postman-with-real-answers
+          path: out/
+      - name: The collection, compressed, for tools that read this log
+        run: |
+          echo "::group::collection (gzip + base64)"
+          echo "BEGIN-POSTMAN-WITH-ANSWERS"
+          gzip -9c out/RxSuite.with-answers.postman_collection.json | base64 -w 0
+          echo
+          echo "END-POSTMAN-WITH-ANSWERS"
+          echo "::endgroup::"
+
   frontend:
     name: React template build
     runs-on: ubuntu-24.04
