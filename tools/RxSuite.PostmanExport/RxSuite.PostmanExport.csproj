@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Writes the Postman collection for the front end from the API itself: every controller action with its
+    route, query and body, a sample of what it returns, its permission and its XML summary.
+    Run: dotnet run, project tools/RxSuite.PostmanExport. It writes docs/postman/.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="..\..\src\RxSuite.Api\RxSuite.Api.csproj" />
+  </ItemGroup>
+
+</Project>

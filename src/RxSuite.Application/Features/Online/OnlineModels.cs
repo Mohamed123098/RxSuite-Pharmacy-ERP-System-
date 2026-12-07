@@ -73,7 +73,7 @@ public sealed record InboxItemDto(OrderInboxRow Order, int MinutesInStatus, int?
 public sealed record OrderLineDto(int LineNumber, int ItemId, string ItemName, UnitType Unit, int Quantity, decimal UnitPrice, decimal LineTotal,
     bool IsRxOnly);
 
-/// <summary>Order details & quote screen.</summary>
+/// <summary>Order details and quote screen.</summary>
 public sealed record OnlineOrderDto(long Id, OrderChannel Channel, OrderStatus Status, int PatientId, string CustomerName, string? Mobile,
     int? BranchId, Fulfilment Fulfilment, string? Area, string? Address, decimal DeliveryFee, decimal MinOrder, int? EtaMinutes,
     OrderPaymentMethod PaymentMethod, OrderPaymentStatus PaymentStatus, string? PaymentReference, string? PaymentLink, string? CustomerNote,

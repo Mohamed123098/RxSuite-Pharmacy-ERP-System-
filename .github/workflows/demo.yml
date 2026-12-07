@@ -1,0 +1,118 @@
+# A live demo of the API for a limited time: SQL Server 2022 + the API with demo data, reachable on a
+# public HTTPS address (a temporary Cloudflare quick tunnel). The address appears on the repository's
+# "Deployments" (environment "demo") and in this run's log. Cancel the run to stop it early.
+#
+# Start: push to a branch named demo/..., or "Run workflow" on the Actions tab.
+# Log in as owner@example.com / pass1234 (demo data from the Postman collection).
+name: Live demo
+
+on:
+  push:
+    branches: ["demo/**"]
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: "How long to keep it up (minutes, at most 330)"
+        default: "60"
+
+permissions:
+  contents: read
+  deployments: write
+
+concurrency:
+  group: live-demo
+  cancel-in-progress: true
+
+jobs:
+  demo:
+    name: API on a public address
+    runs-on: ubuntu-24.04
+    timeout-minutes: 345
+    services:
+      mssql:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: "Y"
+          MSSQL_SA_PASSWORD: "RxSuite_Demo_only_1"   # a throwaway container that lives for this run only
+        ports:
+          - 1433:1433
+        options: >-
+          --health-cmd "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P RxSuite_Demo_only_1 -Q 'SELECT 1' -b"
+          --health-interval 10s --health-timeout 5s --health-retries 20
+    env:
+      SA_PASSWORD: "RxSuite_Demo_only_1"
+      MINUTES: ${{ inputs.minutes || '60' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Create the database
+        run: |
+          docker cp database ${{ job.services.mssql.id }}:/tmp/database
+          docker cp scripts/db/deploy.sh ${{ job.services.mssql.id }}:/tmp/deploy.sh
+          docker exec -e SQLCMD="/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P $SA_PASSWORD -C" \
+            ${{ job.services.mssql.id }} bash /tmp/deploy.sh RxSuite /tmp/database
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "11.0.x"
+
+      - name: Start the API
+        run: |
+          dotnet build src/RxSuite.Api/RxSuite.Api.csproj -c Release
+          export PrescriptionImages__Key=$(openssl rand -base64 32)
+          nohup dotnet run --project src/RxSuite.Api -c Release --no-build --no-launch-profile > api.log 2>&1 &
+          for i in $(seq 1 60); do curl -sf http://localhost:5080/api/public/plans > /dev/null && break; sleep 2; done
+          curl -sf http://localhost:5080/api/public/plans > /dev/null || { cat api.log; exit 1; }
+        env:
+          ASPNETCORE_URLS: http://localhost:5080
+          ASPNETCORE_ENVIRONMENT: Development   # also serves the OpenAPI document at /openapi/v1.json
+          ConnectionStrings__Default: "Server=localhost,1433;Database=RxSuite;User Id=sa;Password=${{ env.SA_PASSWORD }};TrustServerCertificate=True;"
+
+      - name: Demo data (the Postman collection, twice)
+        run: |
+          for pass in 1 2; do
+            npx --yes newman@6 run docs/postman/RxSuite.postman_collection.json -e docs/postman/RxSuite.postman_environment.json \
+              --env-var host=http://localhost:5080 --reporters cli --reporter-cli-no-summary --timeout-request 20000 > /dev/null || true
+          done
+          echo "Demo data in place: log in as owner@example.com / pass1234"
+
+      - name: Open the public address
+        id: tunnel
+        run: |
+          curl -sSL -o cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
+          chmod +x cloudflared
+          nohup ./cloudflared tunnel --no-autoupdate --url http://localhost:5080 > tunnel.log 2>&1 &
+          for i in $(seq 1 60); do
+            URL=$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' tunnel.log | head -1)
+            [ -n "$URL" ] && break; sleep 2
+          done
+          [ -n "$URL" ] || { cat tunnel.log; exit 1; }
+          for i in $(seq 1 30); do curl -sf "$URL/api/public/plans" > /dev/null && break; sleep 3; done
+          echo "url=$URL" >> "$GITHUB_OUTPUT"
+          echo "## RxSuite API is live: $URL" >> "$GITHUB_STEP_SUMMARY"
+          echo "LIVE-DEMO-URL $URL"
+
+      - name: Show the address on the repository (Deployments → demo)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ID=$(printf '{"ref":"%s","environment":"demo","auto_merge":false,"required_contexts":[],"description":"RxSuite API live demo"}' "${{ github.sha }}" \
+               | gh api repos/${{ github.repository }}/deployments --input - --jq .id)
+          gh api repos/${{ github.repository }}/deployments/$ID/statuses -f state=success \
+            -f environment_url="${{ steps.tunnel.outputs.url }}" -f description="Up for ${MINUTES} minutes" > /dev/null
+          echo "deployment=$ID" >> "$GITHUB_ENV"
+
+      - name: Keep it up
+        run: |
+          END=$(( $(date +%s) + MINUTES * 60 ))
+          while [ $(date +%s) -lt $END ]; do
+            curl -sf http://localhost:5080/api/public/plans > /dev/null || { echo "The API stopped"; tail -50 api.log; exit 1; }
+            sleep 30
+          done
+
+      - name: Mark the address as gone
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [ -n "${deployment:-}" ] && gh api repos/${{ github.repository }}/deployments/$deployment/statuses -f state=inactive > /dev/null || true

@@ -120,6 +120,8 @@ RxSuite.sln
 │  ├─ 002_Seed.sql              plans, roles, permission matrix (BRD section 9), SAMPLE drug database
 │  └─ StoredProcedures/         one file per module (01-16), one region per procedure
 ├─ .github/workflows/ci.yml     build, checks, SQL Server, smoke test, React build
+├─ tools/
+│  └─ RxSuite.PostmanExport     writes the Postman collection from the controllers and XML comments
 ├─ scripts/
 │  ├─ db/deploy.sh              creates the database from the scripts
 │  └─ ci/smoke.sh               end-to-end run against a live API
@@ -128,6 +130,7 @@ RxSuite.sln
 ├─ docs/
 │  ├─ public-api.md             developer guide: OAuth2, the read API, webhooks and signatures
 │  ├─ whatsapp-setup.md         connecting Meta's WhatsApp Cloud API and SMS Misr
+│  ├─ postman/                  the Postman collection and environment for the front end
 │  └─ assets/                   logo and banner
 └─ src/
    ├─ RxSuite.Domain            entities, value rules, FEFO allocator, ETA status flow, BusinessRules
@@ -677,6 +680,13 @@ A use case lives in one file with the regions `Command`/`Query`, `Validator`, `H
 
 ## 🌐 API
 
+> [!TIP]
+> **Front end:** import [`docs/postman/RxSuite.postman_collection.json`](docs/postman/RxSuite.postman_collection.json)
+> and [`RxSuite.postman_environment.json`](docs/postman/RxSuite.postman_environment.json) into Postman. All 204
+> requests have an example body and answer, their permission, and their fields explained. *Log in* saves the token
+> for every other request. The collection is generated from the code (`tools/RxSuite.PostmanExport`), and CI
+> fails if it is out of date. CI also runs every request against SQL Server and allows no server error.
+
 | Area | Endpoints |
 |---|---|
 | 🌍 Public | `GET /api/public/plans`, `POST /api/public/sign-up`, `POST /api/auth/login` |
@@ -1056,6 +1066,7 @@ flowchart LR
 | Behaviour | ✅ 532 checks of the use cases and domain rules (`tests/RxSuite.BehaviourChecks`) |
 | SQL on a real server | ✅ SQL Server 2022: 97 tables, 268 procedures and 4 functions created, no procedure refers to a missing object |
 | End to end | ✅ The API on that database: the main path of a new pharmacy (sign-up, staff, item, receipt, shift, sale, return), the 8.16 path (alerts, API client, OAuth2 token, public API, webhook, import with an error file), Meta's signed WhatsApp webhook turning a customer's message into an order, a pharmacist's clinical screens, and every list and report answer without a server error |
+| Postman | ✅ The collection's 204 requests run against the API on SQL Server, in order, with no server error; the committed collection matches the code |
 | Front end | ✅ The React template builds |
 
 > [!NOTE]
