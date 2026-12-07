@@ -6,12 +6,17 @@
 //   - a 4xx answer is added next to the generated sample, showing the real error format.
 // Secrets in answers (tokens, client and signing secrets) are masked.
 //
-// Usage: node scripts/ci/postman-examples.js <collection.json> <newman.json> <output.json>
+// Two runs give fuller examples: the first creates the data, the second finds the lists full. For each
+// request the best answer is kept: a success over an error, and the later success over an earlier one
+// (except a create that already succeeded, whose repeat only conflicts).
+//
+// Usage: node scripts/ci/postman-examples.js <collection.json> <output.json> <newman-run1.json> [<newman-run2.json> ...]
 
 const fs = require('fs');
-const [collectionPath, newmanPath, outputPath] = process.argv.slice(2);
+const [collectionPath, outputPath, ...runPaths] = process.argv.slice(2);
 const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
-const executions = JSON.parse(fs.readFileSync(newmanPath, 'utf8')).run.executions;
+const runs = runPaths.map(p => JSON.parse(fs.readFileSync(p, 'utf8')).run.executions);
+const ok = r => r && r.response && r.response.code >= 200 && r.response.code < 300;
 
 const SECRET = /^(accessToken|refreshToken|access_token|clientSecret|signingSecret|secret|password|pin)$/i;
 const STATUS = { 200: 'OK', 201: 'Created', 204: 'No Content', 400: 'Bad Request', 401: 'Unauthorized', 403: 'Forbidden', 404: 'Not Found', 409: 'Conflict', 429: 'Too Many Requests' };
@@ -34,7 +39,9 @@ const requests = [];
 
 let real = 0, errors = 0, skipped = 0;
 requests.forEach((item, i) => {
-  const run = executions[i];
+  const candidates = runs.map(executions => executions[i]).filter(r => r && r.item.name === item.name && r.response);
+  const successes = candidates.filter(ok);
+  const run = successes.length ? successes[successes.length - 1] : candidates[candidates.length - 1];
   if (!run || run.item.name !== item.name || !run.response) { skipped++; return; }
   const code = run.response.code;
   const headers = run.response.header || [];
@@ -66,6 +73,6 @@ requests.forEach((item, i) => {
 });
 
 collection.info.name = 'RxSuite API (with real answers)';
-collection.info.description = `**The examples in this copy are the API's real answers**, recorded by CI on a fresh database by running every request in order (secrets hidden). A request whose run did not succeed there (a missing permission, a record the run did not create) keeps its generated sample and shows the real error next to it.\n\n` + collection.info.description;
+collection.info.description = `**The examples in this copy are the API's real answers**, recorded by CI on a fresh database by running every request in order, twice (secrets hidden). A request whose run did not succeed there (a missing permission, a record the run did not create) keeps its generated sample and shows the real error next to it.\n\n` + collection.info.description;
 fs.writeFileSync(outputPath, JSON.stringify(collection, null, 2) + '\n');
 console.log(`real 2xx answers: ${real}, real error answers: ${errors}, not run: ${skipped}, of ${requests.length} requests`);
